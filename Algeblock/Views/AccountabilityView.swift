@@ -32,8 +32,8 @@ import UIKit   // UIApplication.openSettingsURLString
 struct AccountabilityView: View {
     @Environment(\.dismiss) private var dismiss
 
-    @AppStorage("ab_accountabilityPartner")   private var partnerName: String = ""
-    @AppStorage("ab_accountabilitySetupDone") private var setupDone:   Bool   = false
+    @AppStorage("mg_accountabilityPartner")   private var partnerName: String = ""
+    @AppStorage("mg_accountabilitySetupDone") private var setupDone:   Bool   = false
 
     var body: some View {
         NavigationStack {

@@ -15,8 +15,8 @@ struct UnlockView: View {
     @EnvironmentObject var rewards:    RewardSettings
 
     // Shared with LearningView via AppStorage so tab selection carries over
-    @AppStorage("ab_selectedSubject")  private var selectedSubjectRaw: String = MathSubject.integrals.rawValue
-    @AppStorage("ab_showTimeOfDay")    private var showTimeOfDay: Bool = true
+    @AppStorage("mg_selectedSubject")  private var selectedSubjectRaw: String = MathSubject.integrals.rawValue
+    @AppStorage("mg_showTimeOfDay")    private var showTimeOfDay: Bool = true
     private var selectedSubject: MathSubject {
         get { MathSubject(rawValue: selectedSubjectRaw) ?? .integrals }
         set { selectedSubjectRaw = newValue.rawValue }

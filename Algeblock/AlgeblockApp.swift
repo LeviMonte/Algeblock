@@ -8,7 +8,7 @@ struct AlgeblockApp: App {
     @StateObject private var progress    = UserProgress()
     @StateObject private var rewards     = RewardSettings()
 
-    @AppStorage("ab_hasSeenOnboarding") private var hasSeenOnboarding = false
+    @AppStorage("mg_hasSeenOnboarding") private var hasSeenOnboarding = false
 
     var body: some Scene {
         WindowGroup {

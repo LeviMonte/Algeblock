@@ -45,15 +45,15 @@ struct SettingsView: View {
     @EnvironmentObject var screenTime: ScreenTimeManager
     @EnvironmentObject var progress:   UserProgress
 
-    @AppStorage("ab_timeCap")          private var timeCap:          Int  = 15
-    @AppStorage("ab_showTimeOfDay")    private var showTimeOfDay:    Bool = true
-    @AppStorage("ab_showQuestionType") private var showQuestionType: Bool = true
+    @AppStorage("mg_timeCap")          private var timeCap:          Int  = 15
+    @AppStorage("mg_showTimeOfDay")    private var showTimeOfDay:    Bool = true
+    @AppStorage("mg_showQuestionType") private var showQuestionType: Bool = true
 
     @EnvironmentObject var streaks:    StreakManager
     @EnvironmentObject var rewards:    RewardSettings
 
-    @AppStorage("ab_accountabilitySetupDone") private var accountabilityDone: Bool = false
-    @AppStorage("ab_accountabilityPartner")   private var partnerName:        String = ""
+    @AppStorage("mg_accountabilitySetupDone") private var accountabilityDone: Bool = false
+    @AppStorage("mg_accountabilityPartner")   private var partnerName:        String = ""
 
     @State private var showAppPicker       = false
     @State private var showResetConfirm    = false

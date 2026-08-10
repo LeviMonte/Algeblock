@@ -5,7 +5,7 @@
 //  Handles button taps on the shield screen.
 //
 //  When the user taps "Open Algeblock →":
-//    1. Writes ab_pendingUnlock = true into the shared App Group UserDefaults.
+//    1. Writes mg_pendingUnlock = true into the shared App Group UserDefaults.
 //    2. Returns .close to dismiss the shield.
 //    3. The user is returned to the home screen and taps the Algeblock icon.
 //    4. Algeblock consumes the signal on launch/foreground (checkPendingUnlockSignal)
@@ -13,7 +13,7 @@
 //
 //  REQUIRES in Xcode (this extension target):
 //    Linked Framework: ManagedSettings
-//    Signing & Capabilities → App Groups → group.com.monte.algeblock
+//    Signing & Capabilities → App Groups → group.com.monte.integate
 //
 
 import ManagedSettings
@@ -23,7 +23,7 @@ import UserNotifications
 class ShieldActionExtension: ShieldActionDelegate {
 
     // ⚠️ Must match ScreenTimeManager.appGroupID and the extension's App Group capability
-    private let appGroupID = "group.com.monte.algeblock"
+    private let appGroupID = "group.com.monte.integate"
 
     // MARK: - Application tokens
 
@@ -62,7 +62,7 @@ class ShieldActionExtension: ShieldActionDelegate {
     // MARK: - Shared signal
 
     private func signalPendingUnlock() {
-        UserDefaults(suiteName: appGroupID)?.set(true, forKey: "ab_pendingUnlock")
+        UserDefaults(suiteName: appGroupID)?.set(true, forKey: "mg_pendingUnlock")
         fireUnlockNotification()
     }
 
@@ -75,7 +75,7 @@ class ShieldActionExtension: ShieldActionDelegate {
         // Fire in 0.5 s so the shield has time to close first
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 0.5, repeats: false)
         let request = UNNotificationRequest(
-            identifier: "ab_solve_\(Int(Date().timeIntervalSince1970))",
+            identifier: "mg_solve_\(Int(Date().timeIntervalSince1970))",
             content: content,
             trigger: trigger
         )

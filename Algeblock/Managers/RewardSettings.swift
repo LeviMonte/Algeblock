@@ -38,10 +38,10 @@ final class RewardSettings: ObservableObject {
     // MARK: - Keys
 
     private enum Keys {
-        static let table        = "ab_rewardTable"
-        static let passwordHash = "ab_rewardPasswordHash"
-        static let passwordSalt = "ab_rewardPasswordSalt"
-        static let partnerHint  = "ab_rewardPartnerHint"
+        static let table        = "mg_rewardTable"
+        static let passwordHash = "mg_rewardPasswordHash"
+        static let passwordSalt = "mg_rewardPasswordSalt"
+        static let partnerHint  = "mg_rewardPartnerHint"
     }
 
     /// Allowed range per (subject, level), in seconds. Zero is meaningful — it's

@@ -16,7 +16,7 @@
 //
 //  REQUIRES in Xcode (this extension target):
 //    Linked Frameworks: DeviceActivity, ManagedSettings, FamilyControls
-//    Signing & Capabilities → App Groups → group.com.monte.algeblock
+//    Signing & Capabilities → App Groups → group.com.monte.integate
 //
 
 import DeviceActivity
@@ -28,13 +28,13 @@ import UserNotifications
 class DeviceActivityMonitorExtension: DeviceActivityMonitor {
 
     // ⚠️ Must match ScreenTimeManager.appGroupID
-    private let appGroupID = "group.com.monte.algeblock"
+    private let appGroupID = "group.com.monte.integate"
     private let store = ManagedSettingsStore()
 
     // Must match ScreenTimeManager's private Activity/EventName enums.
-    private let continuousActivity = DeviceActivityName("ab_earnedTime")
-    private let activeUseActivity  = DeviceActivityName("ab_earnedTime_active")
-    private let usageThresholdEvent = DeviceActivityEvent.Name("ab_usageThreshold")
+    private let continuousActivity = DeviceActivityName("mg_earnedTime")
+    private let activeUseActivity  = DeviceActivityName("mg_earnedTime_active")
+    private let usageThresholdEvent = DeviceActivityEvent.Name("mg_usageThreshold")
 
     /// Continuous mode's primary re-lock trigger.
     ///
@@ -85,7 +85,7 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     /// re-applying shields is always safe.
     private func earnedTimeHasActuallyExpired() -> Bool {
         guard let expiry = UserDefaults(suiteName: appGroupID)?
-                .object(forKey: "ab_unlockExpiry") as? Date else { return true }
+                .object(forKey: "mg_unlockExpiry") as? Date else { return true }
         return expiry.timeIntervalSinceNow <= 5   // small tolerance for delivery jitter
     }
 
@@ -108,10 +108,10 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
         // mirrors the expiry date into the app group, so this line does something,
         // and markContinuousExpired() gives continuous mode the same explicit
         // cross-process signal that active-use mode already had.)
-        defaults?.removeObject(forKey: "ab_unlockExpiry")
+        defaults?.removeObject(forKey: "mg_unlockExpiry")
 
         guard
-            let data = defaults?.data(forKey: "ab_activitySelection"),
+            let data = defaults?.data(forKey: "mg_activitySelection"),
             let selection = try? JSONDecoder().decode(FamilyActivitySelection.self, from: data)
         else { return }
 
@@ -125,7 +125,7 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     /// active-use budget ran out, so it can update its own @Published state
     /// next time Algeblock is foregrounded or launched.
     private func markActiveUseExpired() {
-        UserDefaults(suiteName: appGroupID)?.set(true, forKey: "ab_activeUseExpired")
+        UserDefaults(suiteName: appGroupID)?.set(true, forKey: "mg_activeUseExpired")
     }
 
     /// Continuous-mode equivalent of markActiveUseExpired(): tells
@@ -133,7 +133,7 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     /// drops its "unlocked" state on next foreground/launch even if its own
     /// stored expiry date somehow still reads as future.
     private func markContinuousExpired() {
-        UserDefaults(suiteName: appGroupID)?.set(true, forKey: "ab_continuousExpired")
+        UserDefaults(suiteName: appGroupID)?.set(true, forKey: "mg_continuousExpired")
     }
 
     /// Continuous mode's expiry notification is scheduled in advance by
@@ -145,7 +145,7 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
         content.title = "Time's up! 🔒"
         content.body  = "You've used up your earned screen time. Solve another problem to unlock more."
         content.sound = .default
-        let request = UNNotificationRequest(identifier: "ab_timeExpired_active", content: content, trigger: nil)
+        let request = UNNotificationRequest(identifier: "mg_timeExpired_active", content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
     }
 }

@@ -21,8 +21,8 @@ class StreakManager: ObservableObject {
     // already persisted everything via didSet; this now matches it.
 
     private enum Keys {
-        static let consecutiveFirstTry   = "ab_streak_consecutiveFirstTry"
-        static let doubleOrNothingActive = "ab_streak_doubleOrNothingActive"
+        static let consecutiveFirstTry   = "mg_streak_consecutiveFirstTry"
+        static let doubleOrNothingActive = "mg_streak_doubleOrNothingActive"
     }
 
     // MARK: - State

@@ -29,8 +29,8 @@ struct RewardSettingsTests {
     /// so results don't depend on execution order or a previous run.
     private func freshSettings() -> RewardSettings {
         let d = UserDefaults.standard
-        for key in ["ab_rewardTable", "ab_rewardPasswordHash",
-                    "ab_rewardPasswordSalt", "ab_rewardPartnerHint"] {
+        for key in ["mg_rewardTable", "mg_rewardPasswordHash",
+                    "mg_rewardPasswordSalt", "mg_rewardPartnerHint"] {
             d.removeObject(forKey: key)
         }
         return RewardSettings()
@@ -147,7 +147,7 @@ struct RewardSettingsTests {
     @Test func passwordIsNotStoredInPlaintext() {
         let s = freshSettings()
         s.setPassword("hunter2")
-        let stored = UserDefaults.standard.data(forKey: "ab_rewardPasswordHash")
+        let stored = UserDefaults.standard.data(forKey: "mg_rewardPasswordHash")
         #expect(stored != nil)
         // The digest must not contain the password bytes.
         #expect(stored?.range(of: Data("hunter2".utf8)) == nil)
@@ -161,7 +161,7 @@ struct RewardSettingsTests {
 struct StreakManagerTests {
 
     private func freshStreaks() -> StreakManager {
-        for key in ["ab_streak_consecutiveFirstTry", "ab_streak_doubleOrNothingActive"] {
+        for key in ["mg_streak_consecutiveFirstTry", "mg_streak_doubleOrNothingActive"] {
             UserDefaults.standard.removeObject(forKey: key)
         }
         return StreakManager()
@@ -232,12 +232,12 @@ struct UserProgressUnlockTests {
 
     private func freshProgress() -> UserProgress {
         let d = UserDefaults.standard
-        for key in ["ab_currentLevel", "ab_xp", "ab_currentStreak", "ab_longestStreak",
-                    "ab_dailyStreakDays", "ab_lastSolveDate", "ab_totalSolved",
-                    "ab_totalFirstTryCorrect", "ab_totalTimeEarned",
-                    "ab_solvedPerSubject", "ab_firstTryPerSubject",
-                    "ab_solvedPerSubjectLevel", "ab_perLevelGatingMigrated",
-                    "ab_unlockedPerSubject"] {
+        for key in ["mg_currentLevel", "mg_xp", "mg_currentStreak", "mg_longestStreak",
+                    "mg_dailyStreakDays", "mg_lastSolveDate", "mg_totalSolved",
+                    "mg_totalFirstTryCorrect", "mg_totalTimeEarned",
+                    "mg_solvedPerSubject", "mg_firstTryPerSubject",
+                    "mg_solvedPerSubjectLevel", "mg_perLevelGatingMigrated",
+                    "mg_unlockedPerSubject"] {
             d.removeObject(forKey: key)
         }
         return UserProgress()

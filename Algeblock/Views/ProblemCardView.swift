@@ -15,7 +15,7 @@ struct ProblemCardView: View {
     /// When off, the technique label ("Trig Sub", "u-Substitution", …) is hidden
     /// so the problem doesn't announce its own method. Working out *which* tool
     /// to reach for is most of the difficulty; naming it up front gives that away.
-    @AppStorage("ab_showQuestionType") private var showQuestionType: Bool = true
+    @AppStorage("mg_showQuestionType") private var showQuestionType: Bool = true
 
     var body: some View {
         VStack(spacing: 4) {

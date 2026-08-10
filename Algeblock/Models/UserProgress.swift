@@ -295,21 +295,21 @@ class UserProgress: ObservableObject {
     // MARK: - Keys
 
     private enum Keys {
-        static let currentLevel           = "ab_currentLevel"
-        static let xp                     = "ab_xp"
-        static let currentStreak          = "ab_currentStreak"
-        static let longestStreak          = "ab_longestStreak"
-        static let dailyStreakDays        = "ab_dailyStreakDays"
-        static let lastSolveDate          = "ab_lastSolveDate"
-        static let totalSolved            = "ab_totalSolved"
-        static let totalFirstTryCorrect   = "ab_totalFirstTryCorrect"
-        static let totalTimeEarned        = "ab_totalTimeEarned"
-        static let solvedPerSubject       = "ab_solvedPerSubject"
-        static let firstTryPerSubject     = "ab_firstTryPerSubject"
-        static let solvedPerSubjectLevel  = "ab_solvedPerSubjectLevel"
-        static let perLevelGatingMigrated = "ab_perLevelGatingMigrated"
+        static let currentLevel           = "mg_currentLevel"
+        static let xp                     = "mg_xp"
+        static let currentStreak          = "mg_currentStreak"
+        static let longestStreak          = "mg_longestStreak"
+        static let dailyStreakDays        = "mg_dailyStreakDays"
+        static let lastSolveDate          = "mg_lastSolveDate"
+        static let totalSolved            = "mg_totalSolved"
+        static let totalFirstTryCorrect   = "mg_totalFirstTryCorrect"
+        static let totalTimeEarned        = "mg_totalTimeEarned"
+        static let solvedPerSubject       = "mg_solvedPerSubject"
+        static let firstTryPerSubject     = "mg_firstTryPerSubject"
+        static let solvedPerSubjectLevel  = "mg_solvedPerSubjectLevel"
+        static let perLevelGatingMigrated = "mg_perLevelGatingMigrated"
 
         /// Retired: cached unlock list from the total-solves model.
-        static let legacyUnlockedPerSubject = "ab_unlockedPerSubject"
+        static let legacyUnlockedPerSubject = "mg_unlockedPerSubject"
     }
 }

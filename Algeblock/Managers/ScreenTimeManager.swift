@@ -10,7 +10,7 @@
 //
 //  REQUIRES in Xcode (main target):
 //    Signing & Capabilities → + Capability → Family Controls
-//    Signing & Capabilities → + Capability → App Groups  →  group.com.monte.algeblock
+//    Signing & Capabilities → + Capability → App Groups  →  group.com.monte.integate
 //    (use YOUR actual bundle ID prefix — just keep "group." at the front)
 //
 //  ── Two timer modes ──────────────────────────────────────────────────
@@ -95,7 +95,7 @@ class ScreenTimeManager: ObservableObject {
     private let deviceActivityCenter = DeviceActivityCenter()
 
     /// ⚠️ Change this to match your actual Bundle ID prefix
-    let appGroupID = "group.com.monte.algeblock"
+    let appGroupID = "group.com.monte.integate"
 
     private var sharedDefaults: UserDefaults? { UserDefaults(suiteName: appGroupID) }
     private var countdownTimer: Timer?
@@ -104,35 +104,35 @@ class ScreenTimeManager: ObservableObject {
     // MARK: - Keys
 
     enum Keys {
-        static let selection         = "ab_activitySelection"
-        static let unlockExpiry      = "ab_unlockExpiry"
-        static let pendingUnlock     = "ab_pendingUnlock"        // written by ShieldActionExtension
-        static let timeCap           = "ab_timeCap"
-        static let activeUseOnlyMode = "ab_activeUseOnlyMode"
-        static let activeUseInProgress   = "ab_activeUseInProgress"
-        static let activeUseBudgetSeconds = "ab_activeUseBudgetSeconds"
+        static let selection         = "mg_activitySelection"
+        static let unlockExpiry      = "mg_unlockExpiry"
+        static let pendingUnlock     = "mg_pendingUnlock"        // written by ShieldActionExtension
+        static let timeCap           = "mg_timeCap"
+        static let activeUseOnlyMode = "mg_activeUseOnlyMode"
+        static let activeUseInProgress   = "mg_activeUseInProgress"
+        static let activeUseBudgetSeconds = "mg_activeUseBudgetSeconds"
         /// When the current usage threshold was armed, and what it was armed at.
         /// Needed because restarting a DeviceActivity monitor resets its usage
         /// counter to zero — without these two we'd forgive already-consumed
         /// usage on every new grant (see grantActiveUseTime).
-        static let activeUseArmedAt      = "ab_activeUseArmedAt"
-        static let activeUseThreshold    = "ab_activeUseThreshold"
+        static let activeUseArmedAt      = "mg_activeUseArmedAt"
+        static let activeUseThreshold    = "mg_activeUseThreshold"
         /// Absolute wall-clock backstop for active-use mode. If the usage
         /// monitor never fires for any reason, this guarantees a re-lock.
-        static let activeUseSafetyNetDate = "ab_activeUseSafetyNetDate"
+        static let activeUseSafetyNetDate = "mg_activeUseSafetyNetDate"
         /// Shared (app-group) flag — written by DeviceActivityMonitorExtension
         /// when an active-use budget is fully consumed.
-        static let activeUseExpiredFlag = "ab_activeUseExpired"
+        static let activeUseExpiredFlag = "mg_activeUseExpired"
         /// Shared (app-group) flag — written by DeviceActivityMonitorExtension
         /// when a continuous-mode wall-clock window expires and shields were
         /// re-applied out-of-process. Continuous mode previously had no such
         /// flag, so the app could only infer expiry by comparing dates locally.
-        static let continuousExpiredFlag = "ab_continuousExpired"
-        static let pendingChange        = "ab_pendingSelectionChange"
+        static let continuousExpiredFlag = "mg_continuousExpired"
+        static let pendingChange        = "mg_pendingSelectionChange"
         /// Shared (app-group) mirror of notification authorization, so
         /// ShieldConfigurationExtension can tell the user how to reach Algeblock
         /// when the tap-the-notification bridge isn't available.
-        static let notificationsAuthorized = "ab_notificationsAuthorized"
+        static let notificationsAuthorized = "mg_notificationsAuthorized"
     }
 
     // MARK: - Block List Change Gating
@@ -167,11 +167,11 @@ class ScreenTimeManager: ObservableObject {
     // MARK: - DeviceActivity Names
 
     private enum Activity {
-        static let continuous = DeviceActivityName("ab_earnedTime")        // wall-clock safety net
-        static let activeUse  = DeviceActivityName("ab_earnedTime_active") // usage-threshold budget
+        static let continuous = DeviceActivityName("mg_earnedTime")        // wall-clock safety net
+        static let activeUse  = DeviceActivityName("mg_earnedTime_active") // usage-threshold budget
     }
     private enum EventName {
-        static let usageThreshold = DeviceActivityEvent.Name("ab_usageThreshold")
+        static let usageThreshold = DeviceActivityEvent.Name("mg_usageThreshold")
     }
 
     // MARK: - Init
@@ -510,7 +510,7 @@ class ScreenTimeManager: ObservableObject {
 
     func revokeTimeNow() {
         onExpired()
-        notificationCenter.removePendingNotificationRequests(withIdentifiers: ["ab_timeExpired"])
+        notificationCenter.removePendingNotificationRequests(withIdentifiers: ["mg_timeExpired"])
     }
 
     // MARK: - Pending Unlock (signalled by ShieldActionExtension)
@@ -887,13 +887,13 @@ class ScreenTimeManager: ObservableObject {
     }
 
     private func scheduleExpiryNotification(in seconds: Int) {
-        notificationCenter.removePendingNotificationRequests(withIdentifiers: ["ab_timeExpired"])
+        notificationCenter.removePendingNotificationRequests(withIdentifiers: ["mg_timeExpired"])
         let content   = UNMutableNotificationContent()
         content.title = "Time's up! 🔒"
         content.body  = "Your earned screen time expired. Open the app to solve another problem."
         content.sound = .default
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: TimeInterval(seconds), repeats: false)
-        let request  = UNNotificationRequest(identifier: "ab_timeExpired", content: content, trigger: trigger)
+        let request  = UNNotificationRequest(identifier: "mg_timeExpired", content: content, trigger: trigger)
         notificationCenter.add(request)
     }
 }

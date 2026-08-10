@@ -9,7 +9,7 @@ import SwiftUI
 
 struct LearningView: View {
     @EnvironmentObject var progress: UserProgress
-    @AppStorage("ab_selectedSubject") private var selectedSubjectRaw: String = MathSubject.integrals.rawValue
+    @AppStorage("mg_selectedSubject") private var selectedSubjectRaw: String = MathSubject.integrals.rawValue
     private var selectedSubject: MathSubject { MathSubject(rawValue: selectedSubjectRaw) ?? .integrals }
 
     private var filteredTopics: [LearningTopic] {

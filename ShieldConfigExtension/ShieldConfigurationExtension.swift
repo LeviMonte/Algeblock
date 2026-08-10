@@ -6,7 +6,7 @@
 //
 //  REQUIRES in Xcode (this extension target):
 //    Linked Frameworks: ManagedSettingsUI, ManagedSettings
-//    Signing & Capabilities → App Groups → group.com.monte.algeblock
+//    Signing & Capabilities → App Groups → group.com.monte.integate
 //
 
 import ManagedSettings
@@ -92,9 +92,9 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
     /// Mirrored into the app group by ScreenTimeManager.refreshNotificationStatus.
     /// Defaults to `true` when absent so a fresh install shows the normal copy.
     private var notificationsAuthorized: Bool {
-        guard let defaults = UserDefaults(suiteName: "group.com.monte.algeblock"),
-              defaults.object(forKey: "ab_notificationsAuthorized") != nil
+        guard let defaults = UserDefaults(suiteName: "group.com.monte.integate"),
+              defaults.object(forKey: "mg_notificationsAuthorized") != nil
         else { return true }
-        return defaults.bool(forKey: "ab_notificationsAuthorized")
+        return defaults.bool(forKey: "mg_notificationsAuthorized")
     }
 }

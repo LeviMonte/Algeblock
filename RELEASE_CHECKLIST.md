@@ -1,134 +1,70 @@
 # Algeblock 1.3 — Release Checklist
 
-Rename release: **Integate → Algeblock**, including the bundle ID.
-Team `6Z23ZPW362`. Version **1.3**, build **4**.
+Update over the live listing. Bundle ID `com.Monte.Integate`, team `6Z23ZPW362`,
+version **1.3**, build **4**.
 
-| | Old | New |
+The app is named **Algeblock** everywhere a user can see it — home screen, App
+Store, every screen inside the app. Only the three invisible identifiers stayed
+as they were:
+
+| | Value | Why unchanged |
 |---|---|---|
-| Bundle ID | `com.Monte.Integate` | `com.Monte.Algeblock` |
-| App Group | `group.com.monte.integate` | `group.com.monte.algeblock` |
-| Defaults prefix | `mg_` | `ab_` |
+| Bundle ID | `com.Monte.Integate` | Family Controls (Distribution) is **Assigned** to it. Capability requests are per App ID and reviewed by hand at Apple — a new bundle ID would have meant days to weeks of waiting, plus a separate App Store listing |
+| App Group | `group.com.monte.integate` | Already provisioned; changing it wipes every user's blocked-app selection |
+| Defaults prefix | `mg_` | Keeps existing users' XP, streaks and totals |
 
 ---
 
-## ⚠️ Read this first — the bundle ID change is not a cosmetic one
+## 1. Verify the build runs
 
-**Verified in your developer account** (Team 6Z23ZPW362, 10 Aug):
-`com.Monte.Integate` → Capability Requests → **Family Controls (Distribution):
-Assigned**. Capability Requests are listed *per App ID*, so a newly created
-`com.Monte.Algeblock` starts at "No Requests" and needs its own — reviewed by
-hand at Apple, typically several business days to a few weeks. There is no way
-to inherit it from another App ID on the same team.
-
-That is the single thing standing between this build and the App Store.
-
-If shipping soon matters more than the identifier matching the name, run
-**`Fast-track-1.3.command`** in this folder. It reverts only the bundle ID, the
-App Group and the `ab_` defaults prefix, keeps Algeblock as the name everywhere
-visible, and lets you archive and submit straight away as a normal update.
-
-The live listing is bound to `com.Monte.Integate`. Changing it means Apple sees
-a **different app**. Three consequences, in the order they'll bite:
-
-1. **This build cannot update the existing listing.** It needs a new app record
-   in App Store Connect. Everyone currently on Integate stays there and will
-   never receive 1.3 — there is no migration path Apple supports.
-2. **Family Controls has to be re-granted.** The
-   `com.apple.developer.family-controls` *distribution* entitlement is issued
-   per-app by Apple, by request, not by ticking a box in Xcode. The new bundle
-   ID does not inherit it. Until Apple grants it, the archive will either fail
-   to upload or be rejected — so **1.3 will not ship the same day**.
-3. **Every existing user resets.** Progress lives under `mg_` keys in the old
-   App Group; the new build reads `ab_` keys in a new group. Nothing carries
-   over — not XP, not streaks, not the blocked-app selection.
-
-If any of that is unwelcome, the fix is small and is best done *before*
-archiving: revert the two identifier strings (bundle ID and App Group) to the
-`Integate` originals and leave everything else named Algeblock. The user-visible
-name comes from `INFOPLIST_KEY_CFBundleDisplayName`, not the bundle ID.
-
----
-
-## 0. Request the Family Controls entitlement (do this first — it gates everything)
-
-- [ ] developer.apple.com → Certificates, Identifiers & Profiles → Identifiers
-- [ ] Register `com.Monte.Algeblock` plus the three extension IDs:
-      `.DeviceActivityMonitorExtension`, `.ShieldActionExtension`, `.ShieldConfigExtension`
-- [ ] Register App Group `group.com.monte.algeblock` and attach it to all four
-- [ ] Submit the Family Controls distribution request for `com.Monte.Algeblock`
-      at https://developer.apple.com/contact/request/family-controls-distribution
-- [ ] Wait for Apple's approval email before archiving
-
-Development builds work without this. Distribution builds do not.
-
----
-
-## 1. Verify the build runs on device
-
-- [ ] Quit and reopen Xcode — it caches the old project model, and this rename
+- [ ] Quit and reopen Xcode — it caches the old project model, and this release
       moved every folder and target
 - [ ] Product → Clean Build Folder (⇧⌘K)
-- [ ] Check Signing & Capabilities on **all four targets**: App Groups should
-      show `group.com.monte.algeblock` and nothing else
 - [ ] Run on your iPhone
-- [ ] Grant Screen Time permission when prompted — the new bundle ID is an
-      unknown app to iOS, so the old grant does not apply
 - [ ] Onboarding completes without crashing
-- [ ] Pick apps to block, solve a problem, confirm time is earned
-- [ ] Tap a blocked app → custom shield appears → "Open Algeblock →" works
 - [ ] Settings → About shows **Version 1.3**
+- [ ] Solve a problem, confirm time is earned and shields lift
+
+Screen Time permission should carry over — the bundle ID hasn't changed. If iOS
+does re-prompt, that's the re-sign, not a bug.
 
 ---
 
-## 2. Verify this release's actual changes
+## 2. Check this release's actual changes
 
-- [ ] **Unlocking**: a fresh install shows only Basic unlocked in every subject.
-      5 Basic solves open Intermediate. Confirm that piling on *more* Basic
-      solves does **not** open Advanced — that was the bug
+- [ ] **Unlocking**: everyone starts at Basic only (the old unlock list is
+      dropped on first launch — intentional). 5 Basic solves open Intermediate.
+      Confirm more Basic solves do **not** open Advanced — that was the bug
 - [ ] Progress → pick a subject → the "Unlocks" card shows per-level progress
-- [ ] **Max rank**: grind Basic problems to 200 XP. The card should say
-      "Max XP rank — Expert difficulty still locked", not "Max Level Reached"
-      while Expert sits padlocked below it
-- [ ] **Question type**: Settings → Display → "Show question type" off → the
-      technique label disappears from the problem card
+- [ ] **Max rank**: grind Basic to 200 XP. The card should read "Max XP rank —
+      Expert difficulty still locked", not "Max Level Reached" with Expert
+      padlocked directly below it
+- [ ] **Question type**: Settings → Display → toggle off → the technique label
+      disappears from the problem card
 - [ ] **Learn tab**: worked examples show the problem on its own line above the
       steps, in serif, one step per row — no truncated "∫₀² (3x²…" headers
-- [ ] **Active-use timer** (the important one, and the only one that needs
-      patience): Settings → "Only count down while using apps" on, earn a few
+- [ ] **Active-use timer** — the important one, and the only one needing
+      patience. Settings → "Only count down while using apps" on, earn a few
       minutes, then sit in a blocked app until it runs out. Apps must re-shield
       **without** opening Algeblock first. Then force-quit Algeblock mid-session
-      and confirm it still re-locks — that path was previously disarmed
+      and confirm it still re-locks; that path was previously disarmed entirely
 
 ---
 
-## 3. Create the new App Store Connect record
-
-- [ ] App Store Connect → Apps → **+** → New App
-- [ ] Platform iOS, Bundle ID `com.Monte.Algeblock`, SKU of your choosing
-- [ ] Name: **Algeblock** (must be unique across the whole App Store)
-- [ ] Fill in privacy policy URL, category, age rating, and screenshots —
-      a new record means none of the old listing's metadata carries over
-- [ ] Set the version string to **1.3**
-
-Consider what happens to the old Integate listing. Leaving it live means two
-apps competing; removing it from sale strands current users but stops the
-confusion. Either is defensible — just decide deliberately.
-
----
-
-## 4. Archive
+## 3. Archive
 
 - [ ] Scheme **Algeblock**, destination **Any iOS Device (arm64)** — Archive is
       greyed out on a simulator destination
-- [ ] Edit Scheme → Archive → build configuration **Release**
+- [ ] Edit Scheme → Archive → configuration **Release**
 - [ ] Product → Archive
 - [ ] In Organizer, confirm the archive embeds **three extensions**
       (DeviceActivityMonitor, ShieldAction, ShieldConfig). A missing one means
-      the embed phase broke in the rename and shields will silently not work
+      the embed phase broke during the rename, and shields will silently not
+      work in production
 
 ---
 
-## 5. Upload
+## 4. Upload
 
 - [ ] Organizer → Distribute App → App Store Connect → Upload
 - [ ] Automatically manage signing, team 6Z23ZPW362
@@ -136,23 +72,25 @@ confusion. Either is defensible — just decide deliberately.
 - [ ] Do **not** check "Manage Version and Build Number"
 - [ ] Wait for the processing-complete email (5–30 min)
 
-If the upload is rejected for a missing `family-controls` entitlement, step 0
-hasn't come through yet. Nothing in the project can work around it.
+If Apple rejects build 1.3 (4) as a duplicate, bump `CURRENT_PROJECT_VERSION`
+to 5 in all four targets and re-archive.
 
 ---
 
-## 6. Submit for review
+## 5. Submit for review
 
+App Store Connect → the existing listing → **+ Version or Platform** → 1.3
+
+- [ ] **Rename the listing to Algeblock** — a version submission is the only
+      time the app name can be changed
 - [ ] Select build 1.3 (4)
-- [ ] What's New — see draft below
+- [ ] What's New — draft below
+- [ ] Screenshots: only if the UI changed materially since the last release
 - [ ] Export compliance: no non-exempt encryption (HTTPS only)
 - [ ] Release option: **Manually release**
 - [ ] Add for Review → Submit
 
 ### Review notes
-
-Screen Time apps get extra scrutiny because reviewers often can't tell what the
-app does without granting Family Controls:
 
 > Algeblock uses Family Controls to shield user-selected apps. To test: complete
 > onboarding, grant Screen Time permission, select any app to block, then solve
@@ -173,6 +111,19 @@ app does without granting Family Controls:
 
 ---
 
-## 7. After approval
+## 6. After approval
 
 - [ ] `git tag v1.3 && git push origin v1.3`
+
+---
+
+## If you ever do want com.Monte.Algeblock
+
+It's a deliberate, separate project, not a rename:
+
+1. Register `com.Monte.Algeblock` + the three extension App IDs + a new App Group
+2. Request Family Controls (Distribution) on each — Apple reviews by hand
+3. Create a new App Store listing; the existing one cannot be moved across
+4. Accept that current users stay on the old app and never get updates
+
+Commit `2a17e0b` has the full rename if you want it as a starting point.
