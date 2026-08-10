@@ -6,7 +6,7 @@
 //
 //  REQUIRES in Xcode (this extension target):
 //    Linked Frameworks: ManagedSettingsUI, ManagedSettings
-//    Signing & Capabilities → App Groups → group.com.monte.integate
+//    Signing & Capabilities → App Groups → group.com.monte.algeblock
 //
 
 import ManagedSettings
@@ -53,7 +53,7 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
                 color: .white
             ),
             subtitle: ShieldConfiguration.Label(
-                text:  "Open \(appName) and solve a math problem to access this app.",
+                text:  subtitleText(appName: appName),
                 color: UIColor.white.withAlphaComponent(0.72)
             ),
             primaryButtonLabel: ShieldConfiguration.Label(
@@ -72,6 +72,29 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
 
     /// The app display name shown on the shield.
     private func appDisplayName() -> String {
-        return "Integate"
+        return "Algeblock"
+    }
+
+    /// ⚠️ Tapping the primary button cannot launch Algeblock — no extension API
+    /// allows that. ShieldActionExtension works around it by firing a tappable
+    /// notification. When notifications are denied that bridge doesn't exist, so
+    /// the shield has to spell out the manual route instead of implying a tap
+    /// will get them there.
+    private func subtitleText(appName: String) -> String {
+        if notificationsAuthorized {
+            return "Open \(appName) and solve a math problem to access this app."
+        }
+        return "Solve a math problem in \(appName) to access this app. "
+             + "Notifications are off, so close this screen and tap \(appName) "
+             + "on your Home Screen."
+    }
+
+    /// Mirrored into the app group by ScreenTimeManager.refreshNotificationStatus.
+    /// Defaults to `true` when absent so a fresh install shows the normal copy.
+    private var notificationsAuthorized: Bool {
+        guard let defaults = UserDefaults(suiteName: "group.com.monte.algeblock"),
+              defaults.object(forKey: "ab_notificationsAuthorized") != nil
+        else { return true }
+        return defaults.bool(forKey: "ab_notificationsAuthorized")
     }
 }

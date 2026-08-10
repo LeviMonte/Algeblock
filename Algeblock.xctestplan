@@ -1,0 +1,38 @@
+{
+  "configurations" : [
+    {
+      "id" : "1DFBFAA7-95F9-4E25-9AC8-E3BC86654C5D",
+      "name" : "Test Scheme Action",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "performanceAntipatternCheckerEnabled" : true,
+    "targetForVariableExpansion" : {
+      "containerPath" : "container:Algeblock.xcodeproj",
+      "identifier" : "DB7A92AC2FEAE0240038976B",
+      "name" : "Algeblock"
+    }
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : true,
+      "target" : {
+        "containerPath" : "container:Algeblock.xcodeproj",
+        "identifier" : "DB7A92BB2FEAE0260038976B",
+        "name" : "AlgeblockTests"
+      }
+    },
+    {
+      "parallelizable" : true,
+      "target" : {
+        "containerPath" : "container:Algeblock.xcodeproj",
+        "identifier" : "DB7A92C52FEAE0260038976B",
+        "name" : "AlgeblockUITests"
+      }
+    }
+  ],
+  "version" : 1
+}

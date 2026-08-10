@@ -45,3 +45,7 @@ Secrets.swift
 *.p12
 *.mobileprovision
 push_to_github.sh
+ZZtest
+ZZtest2.command
+Publish-1.3.command
+Fast-track-1.3.command
