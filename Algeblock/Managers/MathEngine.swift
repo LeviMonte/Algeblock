@@ -142,8 +142,12 @@ final class MathEngine {
         let kinds = ProblemBank.pool(subject, level).templates.filter { $0.topic == topic }
         guard !kinds.isEmpty else { return [] }
         var out: [MathProblem] = []
-        for i in 0..<count {
-            if let (p, _) = scheduler.draw(subject: subject, level: level, kind: kinds[i % kinds.count]) { out.append(p) }
+        for _ in 0..<count {
+            // Whichever you've seen least. Starting from the top every time meant
+            // the later kinds never came up.
+            guard let next = kinds.min(by: { scheduler.record($0.id).served < scheduler.record($1.id).served }),
+                  let (p, _) = scheduler.draw(subject: subject, level: level, kind: next) else { break }
+            out.append(p)
         }
         save()
         return out

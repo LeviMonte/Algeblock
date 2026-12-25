@@ -222,6 +222,69 @@ def sad2(t,n):
     gx=(f(a+h,b)-f(a-h,b))/2;gy=(f(a,b+h)-f(a,b-h))/2;assert abs(gx)<1e-9 and abs(gy)<1e-9
     th=np.linspace(0,2*pi,2001);v=f(a+np.cos(th),b+np.sin(th))-f(a,b);return 'Local minimum' if v.min()>0 else 'Local maximum' if v.max()<0 else 'Saddle point'
 R['d4.saddle']=sad2
+
+# ── added for the second 1.5 round; each by a different route than the template ──
+def par2(t,n):
+    f=P(t,r'to (.*?) = ','x','y');s=-f(1,0)/f(0,1)
+    if 'Find q' not in t: return s
+    m=re.search(r'through \((\S+), (\S+)\) and \((\S+), q\)',t);a,b,c=map(Z,m.groups());return bis(lambda q:f(c,q)-f(a,b) if f(0,1)>0 else f(a,b)-f(c,q),-500,500)
+R['s2.par']=par2
+def marg(t,n):
+    p=f1(t,r'(\d+)% support');e=f1(t,r'error of (\d+) per');N=f1(t,r'town has (\d+)');c=[N*x/100 for x in np.linspace(p-e,p+e,201)];return max(c) if 'largest' in t else min(c)
+R['s4.margin']=marg
+def pw_(t,n):
+    if 'lamp' in t: i,v,s=n[:3];return quad(lambda x:i*v,0,s)
+    if 'charger' in t: return n[0]/n[1]
+    return n[0]*n[1]**2
+R['p1.power']=pw_
+def coul(t,n):
+    k=[int(x[1]) if x[1] else 1 for x in re.finditer(r"(?:charge|second's) (?:is multiplied by (\d+)|stays the same)",t)];assert len(k)==2,t
+    d=re.search(r'is (multiplied|divided) by (\d+)\. What',t);r=float(d[2]) if d[1]=='multiplied' else 1/float(d[2]);return n[0]*(k[0]*k[1]/r**2)
+R['p2.coulomb']=coul
+def qe(t,n):
+    M=f1(t,r'^An? (\S+) g')/1000;q=f1(t,r'charge of (\d+) μC')*1e-6;E=f1(t,r'field of (\d+) N/C');a=q*E/M
+    return quad(lambda x:a,0,f1(t,r'after (\d+) s')) if 'after' in t else a
+R['p2.qe']=qe
+def qvb(t,n):
+    if 'enters' in t:
+        v=f1(t,r'at (\d+) m/s');y=rk(lambda x,y:np.array([y[1],-y[0]]),np.array([v,0.]),0,3,3000);return float(np.hypot(*y))
+    r=n[0];a=f1(t,r'has (\d+) times the speed') if 'times the speed' in t else 1;b=f1(t,r'(\d+) times the charge') if 'times the charge' in t else 1;c=f1(t,r'(\d+) times as strong') if 'times as strong' in t else 1
+    return bis(lambda x:x*b*c-r*a,0,1e4)
+R['p2.qvb']=qvb
+def mixr(t,n):
+    V=f1(t,r'^An? (\d+) V');a=f1(t,r'with an? (\d+) Ω');b,c=map(float,re.search(r'by an? (\d+) Ω and an? (\d+) Ω',t).groups())
+    x=np.linalg.solve(np.array([[1/a+1/b+1/c]]),np.array([V/a]))[0];return (V-x)/a if 'parallel pair' not in t.split('current through')[1] else x/b
+R['p2.mixres']=mixr
+def qc(t,n):
+    a,b,v=n[:3]
+    return bis(lambda q:q/a+q/b-v,0,1e5) if 'in series' in t else a*v+b*v
+R['p2.qcap']=qc
+def logi2(t,n):
+    K=f1(t,r'P/(\d+)');a=f1(t,r'starts at (\d+)');b=f1(t,r'to reach (\d+)');return exp(simp(lambda u:1/(1-exp(u)/K),math.log(a),math.log(b)))
+def simp(f,a,b,N=20000):
+    h=(b-a)/N;return h/3*(f(a)+f(b)+4*sum(f(a+(2*i+1)*h) for i in range(N//2))+2*sum(f(a+2*i*h) for i in range(1,N//2)))
+R['i4.logistic']=logi2
+def res2(t,n):
+    e=g1(t,r'follows (.*?) = ');q=lambda s:(lambda m:float(m[1] or 1) if m else None)(re.search(r'(\d*)'+s,e));M,b=q('y″'),q('y′');k=float(re.search(r'(\d*)y$',e)[1] or 1)
+    A=lambda u:(k-M*u)**2+b*b*u
+    lo,hi=0.,k/M+1
+    for _ in range(200):
+        x,y=lo+(hi-lo)*.381966,lo+(hi-lo)*.618034
+        if A(x)<A(y): hi=y
+        else: lo=x
+    return round((lo+hi)/2,5)
+R['i4.reson']=res2
+def mix2(t,n):
+    c,V,r,s=n[:4]
+    if 'ln(' in t:
+        T=re.search(r'after (\d+)·ln\((\d+)\)',t);T=float(T[1])*math.log(float(T[2]));return float(np.ravel(rk(lambda x,y:c*r-r*y/V,np.array([s]),0,T,800))[0])
+    return c*r-r*s/V
+R['i4.mixing']=mix2
+def lt2(t,n):
+    N=n[0];s=f1(t,r'sides of (\d+) cm')/100;I=f1(t,r'carries (\d+) A');B=f1(t,r'uniform (0\.\d) T')
+    th=90-f1(t,r'at an? (\d+)° angle') if 'flat face' in t else f1(t,r'makes a (\d+)°')
+    nn=np.array([math.cos(math.radians(th)),math.sin(math.radians(th)),0]);return float(np.linalg.norm(np.cross(N*I*s*s*nn,[B,0,0])))
+R['p4.looptorque']=lt2
 if __name__=='__main__':
     from collections import Counter,defaultdict
     ok=Counter();bad=defaultdict(list);miss=Counter();par_,mod=int(sys.argv[1]),int(sys.argv[2]);np.seterr(all='ignore')

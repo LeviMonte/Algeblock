@@ -44,11 +44,11 @@ struct ProgressTabView: View {
 
     // MARK: - Phone time
 
-    private struct Bar: Identifiable { let date: Date; let minutes: Double; let limit: Double; var id: Date { date } }
+    private struct Bar: Identifiable { let date: Date; let minutes: Double; let limit: Double; let free: Double; var id: Date { date } }
 
     private var bars: [Bar] {
         diet.history(14).map { Bar(date: Calendar.current.startOfDay(for: $0.date),
-                                   minutes: Double($0.day.unlocked) / 60, limit: Double($0.allowance) / 60) }
+                                   minutes: Double($0.day.unlocked) / 60, limit: Double($0.allowance) / 60, free: Double(modes.free[ScreenTimeManager.dayKey($0.date)] ?? 0)) }
     }
 
     private var week: [ScreenDiet.Day] { diet.history(7).map(\.day) }
@@ -60,6 +60,8 @@ struct ProgressTabView: View {
             Chart(bars) { b in
                 BarMark(x: .value("Day", b.date, unit: .day), y: .value("Minutes", b.minutes), width: .ratio(0.62))
                     .foregroundStyle(Ink.mark).cornerRadius(5)
+                BarMark(x: .value("Day", b.date, unit: .day), y: .value("Minutes", b.free), width: .ratio(0.62))
+                    .foregroundStyle(Ink.markEdge).cornerRadius(5)
                 LineMark(x: .value("Day", b.date, unit: .day), y: .value("Limit", b.limit))
                     .interpolationMethod(.stepCenter)
                     .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
@@ -70,7 +72,7 @@ struct ProgressTabView: View {
             .chartYAxisLabel("minutes")
             .frame(height: 180)
             .accessibilityLabel("Minutes unlocked per day for two weeks. \(trend)")
-            Text("Dashed line: your daily limit").font(.footnote).foregroundStyle(Ink.soft)
+            Text("Dashed line: your daily limit." + (bars.contains { $0.free > 0 } ? " Darker: modes and study breaks, which don't use it." : "")).font(.footnote).foregroundStyle(Ink.soft)
 
             VStack(spacing: 0) {
                 fact("Solved, then stayed locked", "\(week.reduce(0) { $0 + $1.kept })", "this week")
@@ -85,7 +87,8 @@ struct ProgressTabView: View {
     }
 
     private var trend: String {
-        let h = diet.history(14).map(\.day.unlocked)
+        // Everything that was open, free or not, or this could say "less" on a week with more.
+        let h = bars.map { Int(($0.minutes + $0.free) * 60) }
         let last = h.prefix(7).reduce(0, +) / 60, this = h.suffix(7).reduce(0, +) / 60
         guard last > 0 else { return this == 0 ? "Nothing unlocked yet." : "\(this) min over the last 7 days." }
         if this == last { return "\(this) min over the last 7 days, the same as the week before." }

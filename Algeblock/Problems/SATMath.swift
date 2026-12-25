@@ -70,8 +70,15 @@ private let t_s2_slope: ProblemTemplate = T("s2.slope", "Slope", "Slope is chang
 
 private let t_s2_perp: ProblemTemplate = T("s2.perp", "Slope", "Perpendicular slopes multiply to −1",
   "Rotating by 90° swaps rise and run and flips one sign. That's exactly a negative reciprocal.") { g in
-    let a = g.nz(9), b = g.nz(9), c = g.nz(20), par = g.i(0, 1) == 0; let v = par ? Rat(-a, b) : Rat(b, a)
-    return Q("What is the slope of a line \(par ? "parallel" : "perpendicular") to \(terms([(a, "x"), (b, "y")])) = \(m(c))?", v, "What's the slope of the given line, once you solve for y?", ["y = \(Rat(-a, b).s)x + …", par ? "Parallel: same slope" : "Perpendicular: flip and change the sign", "= \(v.s)"]) }
+    let a = g.nz(9), b = g.nz(9), c = g.nz(20), v = Rat(b, a)
+    return Q("What is the slope of a line perpendicular to \(terms([(a, "x"), (b, "y")])) = \(m(c))?", v, "What's the slope of the given line, once you solve for y?", ["y = \(Rat(-a, b).s)x + …", "Perpendicular: flip and change the sign", "= \(v.s)"]) }
+
+private let t_s2_par: ProblemTemplate = T("s2.par", "Slope", "Parallel lines have the same slope",
+  "If one were even slightly steeper, the gap between them would keep closing until they crossed.") { g in
+    let a = g.nz(9), b = g.nz(9), c = g.nz(20), px = g.nz(6), k = g.i(1, 5), v = Rat(-a, b), dy = Rat(-a * k * 1, b); guard dy.d == 1 else { return nil }
+    if g.i(0, 1) == 0 { return Q("What is the slope of a line parallel to \(terms([(a, "x"), (b, "y")])) = \(m(c))?", v, "What's the slope of the given line, once you solve for y?", ["y = \(v.s)x + …", "Parallel: same slope", "= \(v.s)"]) }
+    let py = g.i(-9, 9)
+    return Q("A line parallel to \(terms([(a, "x"), (b, "y")])) = \(m(c)) goes through (\(m(px)), \(m(py))) and (\(m(px + k)), q). Find q.", py + dy.n, "How steep does this line have to be?", ["Slope: \(v.s)", "x goes up by \(k), so y changes by \(dy.s)", "q = \(m(py + dy.n))"]) }
 
 private let t_s2_interp: ProblemTemplate = T("s2.interp", "Slope", "In a model, slope is a rate and the intercept is a start",
   "Read units: dollars per mile × miles + dollars. The number attached to the variable is always the ‘per’ number.") { g in
@@ -110,7 +117,7 @@ private let t_s2_units: ProblemTemplate = T("s2.units", "Ratios", "Multiply by f
     let v = 18 * g.i(1, 20), t = g.i(1, 12); return Q("A drone flies at \(v) km/h. How many meters does it travel in \(t) seconds?", v * 1000 * t / 3600, "How many meters per second is that?", ["\(v) km/h = \(v * 1000)/3600 = \(v * 5 / 18) m/s", "× \(t) s = \(v * 5 / 18 * t) m"]) }
 
 let satIntermediate: [ProblemTemplate] = [
-    t_s2_slope, t_s2_perp, t_s2_interp, t_s2_func, t_s2_shift, t_s2_vertex, t_s2_prob, t_s2_circle,
+    t_s2_slope, t_s2_perp, t_s2_par, t_s2_interp, t_s2_func, t_s2_shift, t_s2_vertex, t_s2_prob, t_s2_circle,
     t_s2_units,
 ]
 
@@ -235,13 +242,19 @@ let t_s4_expmodel: ProblemTemplate = T("s4.expmodel", "Exponents", "Rewrite the 
 
 private let t_s4_sample: ProblemTemplate = T("s4.sample", "Statistics", "Random choosing lets you generalize; random assigning lets you say ‘caused’",
   "They solve different problems. A random sample represents a population. Random groups rule out hidden differences.") { g in
-    let n = 10 * g.i(5, 90), (t, r, a, b, c): (String, String, String, String, String) = g.pick([
+    let n = 10 * g.i(5, 500), (t, r, a, b, c): (String, String, String, String, String) = g.pick([
         ("\(n) people chosen at random from a city were surveyed. Those who sleep more reported better grades. What can we conclude?", "Sleep and grades are linked in this city, but the cause is unknown", "Sleeping more causes better grades in this city", "Nothing, because a survey isn't an experiment", "Sleep and grades are linked everywhere"),
-        ("\(n) volunteers were split at random into two groups, and the group given a new app scored higher. What can we conclude?", "The app caused higher scores among people like these volunteers", "The app would raise scores for everyone", "Nothing, because they were volunteers", "Higher scorers chose the app"),
-        ("A poll of \(n) randomly chosen voters has a margin of error of 4%. Which change would shrink the margin of error?", "Surveying more randomly chosen voters", "Surveying only people who reply quickly", "Asking the same voters twice", "Polling a larger city with the same sample size")])
-    return C(t, [r, a, b, c], "Was anything chosen at random? Was anything ASSIGNED at random?", ["Random sample → generalize to that population", "Random assignment → cause and effect", r]) }
+        ("\(n) volunteers were split at random into two groups, and the group given a new app scored higher. What can we conclude?", "The app caused higher scores among people like these volunteers", "The app would raise scores for everyone", "Nothing, because they were volunteers", "Higher scorers chose the app")])
+    return C(t, [r, a, b, c], "Was anything chosen at random? Was anything assigned at random?", ["Random sample → generalize to that population", "Random assignment → cause and effect", r]) }
+
+private let t_s4_margin: ProblemTemplate = T("s4.margin", "Statistics", "A margin of error is a range, not a mistake",
+  "A random sample lands near the truth, not on it. The margin says how far off it could reasonably be, in either direction.") { g in
+    let p = g.i(30, 70), e = g.i(2, 6), N = 100 * g.i(20, 900), n = 100 * g.i(4, 20), hi = g.i(0, 1) == 0
+    let v = Rat(N * (hi ? p + e : p - e), 100)
+    return Q("In a random poll of \(n) voters, \(p)% support a plan, with a margin of error of \(e) percentage points. The town has \(N) voters. What's the \(hi ? "largest" : "smallest") number of voters in the town who could plausibly support it?", v,
+             "What range of percentages does the poll leave open?", ["Between \(p - e)% and \(p + e)%", "\(hi ? p + e : p - e)% of \(N) = \(v.s)"]) }
 
 let satExpert: [ProblemTemplate] = [
     t_s4_param, t_s4_circeq, t_s4_nonlinsys, t_s4_absfn, t_s4_compose, t_s4_pctmix,
-    t_s4_pctrev, t_s4_radian, t_s4_inscribed, t_s4_sample,
+    t_s4_pctrev, t_s4_radian, t_s4_inscribed, t_s4_sample, t_s4_margin,
 ]

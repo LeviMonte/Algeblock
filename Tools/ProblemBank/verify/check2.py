@@ -179,7 +179,7 @@ R['a4.complex']=cpx
 def modd(t,n): a,N=n[0],n[1];return pow(a,N,10 if 'last digit' in t else n[2])
 R['a4.mod']=modd
 def dv(t,n):
-    N=n[0];D=[k for k in range(1,N+1) if N%k==0] if N<3000 else sum(([k,N//k] if k*k!=N else [k] for k in range(1,int(N**.5)+1) if N%k==0),[]);return sum(1 for k in D if ('ODD' in t and k%2) or('EVEN' in t and k%2==0) or('ODD' not in t and 'EVEN' not in t))
+    N=n[0];D=[k for k in range(1,N+1) if N%k==0] if N<3000 else sum(([k,N//k] if k*k!=N else [k] for k in range(1,int(N**.5)+1) if N%k==0),[]);return sum(1 for k in D if (' odd ' in t and k%2) or(' even ' in t and k%2==0) or(' odd ' not in t and ' even ' not in t))
 R['a4.divs']=dv
 def feq(t,n):
     m=re.search(r'f\(x\) \+ (\d+)·f\((\d+) − x\) = (.*?)\. Find f\((\S+)\)\.',t);a,c,x=int(m[1]),int(m[2]),num(m[4]);g=fn(m[3]);return np.linalg.solve([[1,a],[a,1]],[g(x),g(c-x)])[0]

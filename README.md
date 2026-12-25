@@ -13,12 +13,13 @@ Algeblock blocks the apps you pick, using Apple's Screen Time. To open one, you 
 - Making anything stricter is instant. Making it looser takes a day.
 - Overtime: once your time is used up, your hardest level can still earn a little. First try only, a quarter of the usual time, 10 minutes a day at most.
 - Quick replies: two minutes to answer someone, three times a day, no problem needed. They count toward the limit.
-- Gym, Study and Meal modes keep the distracting stuff locked and don't use your minutes.
+- Gym mode opens the few apps you picked, without using your minutes. Meal mode keeps everything shut.
+- Study mode runs work rounds and breaks (15/5, 25/5 or 50/10). Everything's locked while you work and open on the break.
 - Music, maps and anything else you choose can stay open all the time.
 
 **Better at math**
-- 200,000 problems of 341 kinds: algebra, SAT math, derivatives, integrals and physics, up to AP Physics C, multivariable calculus and differential equations. All of them can be done without a calculator.
-- A Learn page for every kind of problem in the bank, 144 pages in all, with a worked example for each kind. A test fails if any kind is left out.
+- 200,000 problems of 349 kinds: algebra, SAT math, derivatives, integrals and physics, up to AP Physics C, multivariable calculus and differential equations. All of them can be done without a calculator.
+- A Learn page for every kind of problem in the bank, 152 pages in all, with a worked example for each kind. A test fails if any kind is left out.
 - You never get the same problem twice.
 - It doesn't tell you which method to use. After you solve it, you'll see what made it work.
 - Kinds you miss come back later with different numbers.

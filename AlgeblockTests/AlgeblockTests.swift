@@ -210,6 +210,10 @@ struct StreakManagerTests {
 /// it, in the same subject* — not on that subject's total solve count. Under the
 /// old rule ~30 Basic integrals unlocked Expert, so you could reach the top
 /// without ever finishing a hard problem.
+/// These all use the real saved progress, so they have to take turns.
+@Suite(.serialized) struct SharedDefaultsTests {}
+
+extension SharedDefaultsTests {
 @Suite(.serialized) @MainActor
 struct UserProgressUnlockTests {
 
@@ -356,16 +360,20 @@ struct UserProgressUnlockTests {
         // The Progress card must not claim "Max Level Reached" in this state.
     }
 
-    @Test func resetClosesEverythingBackToBasic() {
+    /// It used to close them all, leaving only levels too easy to earn anything.
+    @Test func resetKeepsOpenLevelsOpen() {
         let p = freshProgress()
         solve(p, 5, .basic, .integrals)
         solve(p, 8, .intermediate, .integrals)
         #expect(p.isUnlocked(.advanced, for: .integrals))
 
         p.resetAll()
-        #expect(!p.isUnlocked(.intermediate, for: .integrals))
-        #expect(p.unlockedLevels == [.basic])
+        #expect(p.totalSolved == 0)
+        #expect(p.isUnlocked(.advanced, for: .integrals) && !p.isUnlocked(.expert, for: .integrals))
+        #expect(!p.isUnlocked(.intermediate, for: .physics))
+        for k in ["mg_highestEver", "mg_keptLevels"] { UserDefaults.standard.removeObject(forKey: k) }
     }
+}
 }
 
 // MARK: - Locking
@@ -424,6 +432,76 @@ struct LockRulesTests {
     }
 }
 
+// MARK: - Studying
+
+@MainActor
+struct StudyTests {
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    private var plan: StudyPlan { StudyPlan(task: "Physics", work: 25, rest: 5, rounds: 2) }
+
+    @Test func aRoundEndsInABreakThatWaitsForYou() {
+        var s = StudySession(plan: plan, now: t0)
+        s.advance(to: t0 + 24 * 60)
+        #expect(s.phase == .working && s.isLocked)
+        s.advance(to: t0 + 25 * 60)
+        #expect(s.phase == .breakReady && s.isLocked && s.roundsFinished == 1)
+        s.advance(to: t0 + 40 * 60)
+        #expect(s.phase == .breakReady)
+        s.advance(to: t0 + 86 * 60)
+        #expect(s.phase == .done && s.roundsFinished == 1)      // wandered off
+    }
+
+    @Test func theNextRoundStartsByItself() {
+        var s = StudySession(plan: plan, now: t0)
+        s.advance(to: t0 + 1500)
+        s.startBreak(at: t0 + 1500, opensApps: true)
+        #expect(s.phase == .resting && !s.isLocked)
+        s.advance(to: t0 + 1800)
+        #expect(s.phase == .working && s.round == 2 && s.until == t0 + 3300)
+        s.advance(to: t0 + 3300); s.startBreak(at: t0 + 3300, opensApps: true); s.advance(to: t0 + 3600)
+        #expect(s.phase == .done && s.roundsFinished == 2)
+    }
+
+    @Test func aClosedAppCatchesUpWithSeveralPhases() {
+        var s = StudySession(plan: plan, now: t0)
+        s.advance(to: t0 + 1500); s.startBreak(at: t0 + 1500, opensApps: true)
+        s.advance(to: t0 + 3400)                                // break and round 2 both went by
+        #expect(s.phase == .breakReady && s.round == 2 && s.roundsFinished == 2)
+        s.backToWork(at: t0 + 3400)
+        #expect(s.phase == .done)
+    }
+
+    @Test func breaksOpenAppsForThirtyMinutesADay() {
+        var now = t0
+        let d = UserDefaults(suiteName: "study.\(UUID().uuidString)")!
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
+        now = cal.startOfDay(for: t0).addingTimeInterval(9 * 3600)
+        let m = FocusModes(defaults: d, calendar: { cal }, now: { now })
+        m.startStudy(StudyPlan(task: "", work: 15, rest: 5, rounds: 6))
+        for _ in 0..<6 {
+            now += 15 * 60; m.tickStudy()
+            #expect(m.study?.phase == .breakReady && m.breakOpensApps)
+            m.startBreak(opensApps: true)
+            now += 5 * 60; m.tickStudy()
+        }
+        #expect(m.study?.phase == .done)
+        #expect(m.minutesThisWeek("study") == 90)
+        #expect(m.free.values.reduce(0, +) == 30)
+        m.startStudy(StudyPlan(task: "", work: 15, rest: 5, rounds: 1))
+        #expect(!m.breakOpensApps)
+        now += 15 * 60; m.tickStudy()
+        #expect(FocusModes(defaults: d, calendar: { cal }, now: { now }).study == m.study)      // survives a relaunch
+    }
+
+    /// Before, study mode could hold three apps open for 50 minutes.
+    @Test func studyModeNoLongerOpensAnything() throws {
+        let d = UserDefaults(suiteName: "study.\(UUID().uuidString)")!
+        var old = FocusMode.defaults; old[1].openIDs = ["tiktok"]; old[1].opens = Data([1])
+        d.set(try JSONEncoder().encode(old), forKey: "mg_modes")
+        #expect(FocusModes(defaults: d, calendar: { .current }, now: { t0 }).modes[1].openIDs.isEmpty)
+    }
+}
+
 // MARK: - Restarts and old saves
 
 struct RestartTests {
@@ -463,15 +541,29 @@ struct RestartTests {
         #expect(MathNotation.spoken("v₁ = −5") == "v sub 1 = minus 5")
         #expect(MathNotation.spoken("e^(2x)") == "e to the power 2x,")
         #expect(MathNotation.spoken("plain words") == "plain words")
+        #expect(MathNotation.spoken("sin²x") == "sin squared x")
+        #expect(MathNotation.spoken("m₁v₁") == "m sub 1 v sub 1")
+        #expect(MathNotation.spoken("log₂8") == "log sub 2 8")
+        #expect(MathNotation.spoken("f⁻¹(3)") == "f inverse (3)")
+        #expect(MathNotation.spoken("(x²)") == "(x squared)")
     }
 }
 
 // MARK: - Testing into a level
 
+extension SharedDefaultsTests {
 @Suite(.serialized) @MainActor
 struct TestInTests {
-    @Test func twoCleanSolvesInARowOpenTheNextLevel() {
+    /// Resetting keeps levels open, so start from nothing instead.
+    private func fresh() -> UserProgress {
+        for k in ["mg_highestEver", "mg_keptLevels", "mg_testMissed"] { UserDefaults.standard.removeObject(forKey: k) }
         let p = UserProgress(); p.resetAll()
+        for k in ["mg_highestEver", "mg_keptLevels"] { UserDefaults.standard.removeObject(forKey: k) }
+        return UserProgress()
+    }
+
+    @Test func twoCleanSolvesInARowOpenTheNextLevel() {
+        let p = fresh()
         #expect(p.nextToTest(for: .physics) == .intermediate)
         #expect(!p.recordTest(.intermediate, subject: .physics, clean: true, on: "d1"))
         #expect(!p.isUnlocked(.intermediate, for: .physics))
@@ -482,13 +574,14 @@ struct TestInTests {
         #expect(p.highestEver(for: .physics) == .intermediate)
         #expect(UserProgress().isUnlocked(.intermediate, for: .physics))     // survives a relaunch
         p.resetAll()
-        #expect(!UserProgress().isUnlocked(.intermediate, for: .physics))
+        #expect(UserProgress().isUnlocked(.intermediate, for: .physics))      // or nothing left would pay
+        #expect(UserProgress().payLevel(for: .physics) == .intermediate)      // and the easy one isn't worth more
         #expect(UserProgress().highestEver(for: .physics) == .intermediate)      // so resetting isn't a raise
         UserDefaults.standard.removeObject(forKey: "mg_highestEver")
     }
 
     @Test func passingATestDoesntCutPayRightAway() {
-        let p = UserProgress(); p.resetAll()
+        let p = fresh()
         UserDefaults.standard.removeObject(forKey: "mg_highestEver")
         for _ in 0..<2 {
             p.recordSolve(level: .intermediate, subject: .algebra, firstTry: true)
@@ -504,13 +597,14 @@ struct TestInTests {
     }
 
     @Test func aMissStartsOverAndWaitsForTomorrow() {
-        let p = UserProgress(); p.resetAll()
+        let p = fresh()
         p.recordTest(.intermediate, subject: .physics, clean: true, on: "d1")
         p.recordTest(.intermediate, subject: .physics, clean: false, on: "d1")
         #expect(!p.canTest(.physics, on: "d1") && p.canTest(.physics, on: "d2") && p.canTest(.algebra, on: "d1"))
         #expect(!p.recordTest(.intermediate, subject: .physics, clean: true, on: "d2"))
         p.resetAll()
     }
+}
 }
 
 // MARK: - Shields and modes
@@ -598,7 +692,7 @@ struct FocusModeTests {
     @Test func modesTogetherCannotHoldAppsOpenAllDay() {
         let c = TestClock(); let m = make(c)
         var gym = m.modes[0]; gym.openIDs = ["a"]; gym.minutes = 60
-        var study = m.modes[1]; study.openIDs = ["b"]; study.minutes = 50
+        var study = m.modes[2]; study.openIDs = ["b"]; study.minutes = 45
         m.request(gym); m.request(study)
         m.recordStart(gym)
         #expect(m.blocker(study) == .dayFull)
@@ -923,7 +1017,7 @@ struct ScreenDietTests {
         s.refund(200, app: nil)
         #expect(s.claimable == 200)
         s.recordUnlock(120, reason: .message, quick: true)
-        s.refund(60, app: nil, earned: false)
+        s.refund(60, app: nil, borrowed: 60)
         #expect(s.claimable == 200)                     // a quick reply can't be banked
     }
 
@@ -964,6 +1058,40 @@ struct ScreenDietTests {
         s.recordUnlock(ScreenDiet.quickSeconds, reason: .message, quick: true)
         #expect(s.quickRepliesLeft == 2 && s.today.overtime == 120)
         #expect(s.overtimeLeft == DietPlan.overtimeMinutes * 60 - 120)
+    }
+
+    /// Use the day up, then split off an app. It used to come with a fresh day.
+    @Test func splittingALimitCantAddToTheDay() {
+        let c = TestClock(); let (s, _) = make(c)
+        c.now += day * 2
+        s.recordUnlock(s.remainingToday, reason: .planned)
+        let floor = s.plan.floorMinutes
+        #expect(s.setLimit("tiktok", minutes: 45, goal: floor, fromShared: true) == .applied)
+        s.aim(at: "tiktok")
+        #expect(s.remainingToday == 0 && s.allowanceToday == 45 * 60)
+        c.now += day
+        #expect(s.remainingToday == 45 * 60)                   // tomorrow it's real
+    }
+
+    @Test func splittingALimitCantRaiseTheGoal() {
+        let c = TestClock(); let (s, _) = make(c)
+        c.now += day * 2
+        #expect(s.setLimit("tiktok", minutes: 45, goal: 45, fromShared: true) == .waiting)
+        let before = s.totalAllowance
+        c.now += day + 60; s.refresh()
+        #expect(s.appLimits["tiktok"]?.minutes == 45)
+        #expect(s.totalAllowance <= before)                    // still moved, not added
+    }
+
+    @Test func quickSecondsAreNeverHandedBackAsEarned() {
+        let c = TestClock(); let (s, _) = make(c)
+        s.earn(600)
+        let had = s.unclaimedSeconds
+        s.recordUnlock(120, reason: .message, quick: true)
+        s.recordUnlock(had, reason: .planned)
+        s.refund(had + 100, app: nil, borrowed: 100)
+        #expect(s.unclaimedSeconds == had)
+        #expect(s.usedToday == 20)
     }
 
     @Test func editingLaterStartsFromTodaysNumber() {
@@ -1196,19 +1324,18 @@ struct ProblemBankTests {
                 #expect(pages.count == 1, "\(t.id): \(pages.count) pages")
                 taught += pages.isEmpty ? 0 : 1
                 let seed = LearnExamples.seeds[t.id]
-                #expect(seed != nil && bank.seeds[t.id]?.contains(UInt16(seed ?? 0)) == true, "\(t.id): no checked example")
+                #expect(seed != nil && bank.seeds[t.id]?.contains(UInt16(seed ?? 0)) == false, "\(t.id): no example, or it can be asked")
                 if let seed, let p = ProblemBank.build(t, seed: seed, subject: pool.subject, level: pool.level) {
                     #expect(LearningTopic.page(for: p)?.name == pages.first?.name)
                 }
             }
         }
-        #expect(taught == 341)
+        #expect(taught == 349)
     }
 
     @Test func learnPagesAreFinishedAndReadable() {
         for t in LearningTopic.all {
             #expect(!t.keyInsight.isEmpty && !t.formula.isEmpty && !t.whenToUse.isEmpty && !t.commonMistakes.isEmpty, "\(t.name)")
-            #expect(t.videoSearch != nil)
             let text = [t.name, t.subtitle, t.formula, t.keyInsight, t.whyItWorks, t.whenToUse, t.workedExample]
                 + t.commonMistakes + t.extraExamples.flatMap { [$0.problem, $0.solution] }
             for s in text {
@@ -1227,6 +1354,7 @@ struct ProblemBankTests {
         #expect(ProblemBank.tidy("y = −9/4x + 2") == "y = −(9/4)x + 2")
         #expect(ProblemBank.tidy("ax² − 1x + 7") == "ax² − x + 7")
         #expect(ProblemBank.tidy("= 4/3 = 4/3 N") == "= 4/3 N")
+        #expect(ProblemBank.tidy("30 = 5v₁ + 1v₂\n1t/7 = 1") == "30 = 5v₁ + v₂\nt/7 = 1")
         #expect(ProblemBank.tidy("18000/3600 = 5 m/s and 961/4 m") == "18000/3600 = 5 m/s and 961/4 m")
     }
 
@@ -1272,6 +1400,16 @@ struct MathEngineTests {
             }
             #expect(wait <= 14, "took \(wait)")
         }
+    }
+
+    @Test func practiceReachesEveryKind() {
+        let (e, _) = engine()
+        let kinds = Set(ProblemBank.pool(.integrals, .expert).templates.filter { $0.topic == "Differential Equations" }.map(\.id))
+        var seen = Set<String>()
+        for _ in 0..<(kinds.count + 2) / 3 + 1 {
+            seen.formUnion(e.practice(topic: "Differential Equations", subject: .integrals, level: .expert, count: 3).map(\.templateID))
+        }
+        #expect(seen == kinds)
     }
 
     @Test func aRetiredProblemIsntBroughtBack() {

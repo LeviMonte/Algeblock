@@ -52,11 +52,14 @@ struct UnlockView: View {
     @State private var showReport = false
     @State private var showScratch = false
     @State private var drawing = PKDrawing()
-    @State private var showLimits = false
     @State private var showModes = false
     @State private var quickFailed = false
+    @State private var confirmShow = false
 
     private let engine = MathEngine.shared
+    private var pair: AnyLayout {
+        typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+    }
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .caption) private var chipWidth: CGFloat = 80
 
@@ -65,7 +68,7 @@ struct UnlockView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     switch phase {
-                    case .home:    home
+                    case .home:    if let study = modes.study { StudyView(session: study) } else { home }
                     case .solving: if let a = attempt { solving(a) }
                     case .solved:  if let a = attempt { SolvedView(problem: a.problem,
                                                                    earned: earned, worth: worth, testNote: testNote, onPick: file(knewWhy:),
@@ -81,7 +84,7 @@ struct UnlockView: View {
             // A new screen starts at the top, not wherever the last one was scrolled to.
             .id(phase == .home ? "home" : "\(phase)-\(attempt?.problem.id.uuidString ?? "")")
             .onPaper()
-            .navigationTitle(phase == .home ? "Algeblock" : title)
+            .navigationTitle(phase != .home ? title : modes.study == nil ? "Algeblock" : "Study")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             // The answer pad needs the room, and nothing else should be one tap away.
@@ -96,7 +99,6 @@ struct UnlockView: View {
             .onAppear { diet.refresh(); arrive(); publishNote() }
             .onChange(of: screenTime.pendingApp) { arrive() }
             .onChange(of: diet.target) { publishNote() }
-            .sheet(isPresented: $showLimits) { DietSettingsView() }
             .sheet(isPresented: $showModes) { ModesView() }
         }
     }
@@ -130,7 +132,6 @@ struct UnlockView: View {
                 subjectPicker
                 levels
             }
-            nextUp
             extras
         }
         .padding(.horizontal, 20)
@@ -192,9 +193,6 @@ struct UnlockView: View {
                         .disabled(!unlocked && !(testable && progress.canTest(subject, on: ScreenTimeManager.dayKey(AppClock.shared.now))))
                 }
             }
-            if streaks.consecutiveFirstTry > 1 {
-                Text("\(streaks.consecutiveFirstTry) in a row on the first try.").font(.subheadline).foregroundStyle(Ink.soft)
-            }
         }
     }
 
@@ -204,10 +202,8 @@ struct UnlockView: View {
             ?? progress.highestUnlocked(for: subject)
     }
 
-    /// One highlight at a time: the tile, or the button that finishes what you started.
-    private func lit(_ level: MathLevel) -> Bool {
-        level == nextLevel && !engine.hasOpenProblem(subject: subject, level: level)
-    }
+    /// One highlight at a time: where to go next.
+    private func lit(_ level: MathLevel) -> Bool { level == nextLevel }
 
     private func levelTile(_ level: MathLevel, unlocked: Bool, testable: Bool) -> some View {
         let now = diet.award(for: pay(subject, level), clean: countsInOvertime(subject, level))
@@ -223,7 +219,8 @@ struct UnlockView: View {
             if unlocked {
                 Text(now > 0 ? "+" + StreakManager.minutes(now) : "Practice")
                     .font(.system(.title2, weight: .heavy).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
-                if open { Text("unfinished").font(.footnote.weight(.semibold)) }
+                if open { Text("Finish the one you started").font(.footnote.weight(.semibold)) }
+                else if pay(subject, level) == 0 { Text("You've passed this level").font(.footnote) }
             } else if testable, progress.canTest(subject, on: ScreenTimeManager.dayKey(AppClock.shared.now)) {
                 Text(progress.testRun[subject.rawValue] == nil ? "Test in" : "One more").font(.system(.title3, weight: .heavy))
                 Text("or \(progress.unlockRequirementText(level, for: subject))").font(.footnote).multilineTextAlignment(.leading)
@@ -238,19 +235,12 @@ struct UnlockView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// Only when there's something to finish. Otherwise the tile is the button.
-    @ViewBuilder
-    private var nextUp: some View {
-        if engine.hasOpenProblem(subject: subject, level: nextLevel) {
-            Button("Finish the one I started") { start(nextLevel) }.buttonStyle(SolidButton())
-        }
-    }
-
     @ViewBuilder
     private var extras: some View {
         if screenTime.session == nil, screenTime.hasSelection, screenTime.isAuthorized {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 12) {
+                // Side by side, unless the text is too big for that.
+                pair {
                     if diet.quickRepliesLeft > 0 {
                         Button(action: quickReply) { extra("arrowshape.turn.up.left.fill", "Quick reply", "2 min, \(diet.quickRepliesLeft) left") }
                             .accessibilityHint("Unlocks for two minutes without a problem. Counts toward your limit.")
@@ -261,10 +251,6 @@ struct UnlockView: View {
                 if quickFailed {
                     Text("iOS wouldn't schedule the re-lock, so nothing was unlocked. Try again in a moment.")
                         .font(.subheadline).foregroundStyle(Ink.red)
-                }
-                if diet.appLimits.isEmpty {
-                    Button("Give one app its own limit") { showLimits = true }
-                        .font(.headline).foregroundStyle(Ink.mark).frame(minHeight: 44)
                 }
             }
         }
@@ -309,7 +295,7 @@ struct UnlockView: View {
                 .font(.subheadline).foregroundStyle(Ink.soft)
                 .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: 10) {
+            pair {
                 Button("Scratch paper", systemImage: "pencil.and.scribble") { showScratch = true }
                 Button(showNudge ? "Hide nudge" : (a.open.nudgeUsed || a.testLost ? "Nudge" : a.testing ? "Nudge, ends test" : "Nudge, ½ time"), systemImage: "questionmark") { toggleNudge() }
             }
@@ -328,9 +314,13 @@ struct UnlockView: View {
                           onSubmit: { submitted(right: $0, said: $1) })
                 .id(a.problem.id)
 
-            Button("I'm stuck, show me how", action: showMe)
+            Button(a.testing && !a.testLost ? "Show me how, ends test" : "I'm stuck, show me how") { confirmShow = true }
                 .font(.headline).foregroundStyle(Ink.soft).frame(maxWidth: .infinity, minHeight: 44)
-                .accessibilityHint("Counts as a miss. You'll get another one like it soon.")
+                .confirmationDialog("Show how it's done?", isPresented: $confirmShow, titleVisibility: .visible) {
+                    Button("Show me", action: showMe)
+                } message: {
+                    Text(a.testing && !a.testLost ? "This ends the test until tomorrow." : "It counts as a miss. You'll get another one like it soon.")
+                }
         }
         .padding(.horizontal, 20)
         .padding(.top, 20)
@@ -388,12 +378,12 @@ struct UnlockView: View {
     }
 
     /// Ends a test that can't be passed any more, right when it happens.
-    private func loseTest() {
+    private func loseTest(announce: Bool = true) {
         guard var a = attempt, a.testing, !a.testLost else { return }
         test(a, clean: false)
         a.testLost = true
         attempt = a
-        if let testNote { AccessibilityNotification.Announcement(testNote).post() }
+        if announce, let testNote { AccessibilityNotification.Announcement(testNote).post() }
     }
 
     /// Stuck people used to have to type two wrong answers to see how it's done.
@@ -409,8 +399,7 @@ struct UnlockView: View {
         engine.learn(a.problem, outcome: .missed)
         streaks.record(cleanFirstTry: false)
         progress.recordFailedAttempt(subject: a.problem.subject)
-        loseTest()
-        AccessibilityNotification.Announcement("The answer is \(MathNotation.spoken(a.problem.answerDisplay)). Here's how it works.").post()
+        loseTest(announce: false)        // the next screen says so, and VoiceOver goes there
         withAnimation(.easeOut(duration: 0.2)) { phase = .missed }
     }
 
@@ -440,7 +429,6 @@ struct UnlockView: View {
         // One meaning of "first try" everywhere: right the first time, no nudge.
         progress.recordSolve(level: p.level, subject: p.subject, firstTry: clean)
         if a.testing, !a.testLost { test(a, clean: clean) }
-        AccessibilityNotification.Announcement("Correct.").post()
         withAnimation(.easeOut(duration: 0.2)) { phase = .solved }
     }
 
@@ -502,6 +490,8 @@ struct ClockHeader: View {
             } else if !screenTime.hasSelection {
                 Text("Nothing's blocked yet").font(.padTitle)
                 Text("Choose apps to block in Settings. Until then, this is just practice.").foregroundStyle(Ink.soft)
+            } else if screenTime.clockIsOff {
+                done("Your clock's off.", "This phone's date or time was changed. Set it to automatic in the Settings app, and unlocking works again.")
             } else if diet.isBedtime {
                 done("Past your bedtime.", "Solving still counts, but nothing unlocks until morning.")
             } else if diet.remainingToday == 0 {
@@ -531,7 +521,8 @@ struct ClockHeader: View {
         func minutes(_ days: Int) -> Int { plan.allowance(on: cal.date(byAdding: .day, value: days, to: now) ?? now, calendar: cal) / 60 }
         let today = minutes(0)
         if minutes(1) < today { return "Tomorrow it's \(minutes(1)) a day." }
-        return minutes(7) < today ? "Same tomorrow. Next week it's \(minutes(7)) a day." : "You're at your goal."
+        if minutes(7) < today { return "Same tomorrow. Next week it's \(minutes(7)) a day." }
+        return today <= plan.floorMinutes ? "You're at your goal." : "It stays at \(today) a day. You can set it to shrink in Settings."
     }
 
     @ViewBuilder
@@ -551,8 +542,8 @@ struct ClockHeader: View {
             Text("iOS doesn't say how much you've used, so locking early may not give much back.").font(.subheadline).foregroundStyle(Ink.soft)
         }
         Button(mode != nil ? "End early" : s.mode == .activeUse || s.isQuick ? "Lock now" : "Lock now, keep the rest") {
-            let left = screenTime.lockNow()
-            if let id = s.modeID { modes.recordEarlyEnd(id, secondsLeft: left) } else { diet.refund(left, app: s.app, earned: !s.isQuick) }
+            let (left, borrowed) = screenTime.lockNow()
+            if let id = s.modeID { modes.recordEarlyEnd(id, secondsLeft: left) } else { diet.refund(left, app: s.app, borrowed: borrowed) }
         }
         .buttonStyle(LineButton())
     }
@@ -622,7 +613,8 @@ struct ClaimPanel: View {
             Heading("Still need your phone?")
             Text("You've got \(StreakManager.minutes(diet.claimable)) earned.").foregroundStyle(Ink.soft)
             if full == 0 || !screenTime.canAddTime(for: diet.target) {
-                Text("You already have time running. This will be here when it's done, until midnight.")
+                Text(screenTime.clockIsOff ? "Your phone's clock has been changed. Set it to automatic to use this."
+                     : "You already have time running. This will be here when it's done, until midnight.")
                     .font(.subheadline).foregroundStyle(Ink.soft)
             } else {
                 VStack(spacing: 0) {
@@ -724,6 +716,7 @@ struct SolvedView: View {
     @EnvironmentObject var diet: ScreenDiet
     @State private var picked: String?
     @State private var choices: [String] = []
+    @AccessibilityFocusState private var atTop: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
@@ -734,6 +727,7 @@ struct SolvedView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Correct. The answer is \(MathNotation.spoken(problem.answerDisplay))")
+            .accessibilityFocused($atTop)
 
             VStack(alignment: .leading, spacing: 4) {
                 Heading(picked == nil ? "What made that work?" : (picked == problem.idea ? "Exactly." : "Not quite. It was this:"))
@@ -776,6 +770,7 @@ struct SolvedView: View {
         .padding(.horizontal, 20)
         .padding(.top, 24)
         .onAppear { if choices.isEmpty { choices = MathEngine.shared.ideaChoices(for: problem) } }
+        .task { try? await Task.sleep(for: .seconds(0.4)); atTop = true }
     }
 
     private func pick(_ c: String) {
@@ -784,6 +779,7 @@ struct SolvedView: View {
     }
 
     private var noTimeReason: String {
+        if worth == 0, screenTime.hasSelection == false { return "This one was for practice." }
         if worth == 0 { return "This level doesn't earn time any more. Try a harder one." }
         if diet.isBedtime { return "Past bedtime, so this one was for practice." }
         if diet.isOvertime && earned == 0 { return "In overtime, only your hardest level counts (Advanced or Expert), first try, no nudge." }
@@ -802,6 +798,7 @@ struct MissedView: View {
 
     /// Long enough to read the solution, so guessing isn't the fast way through.
     @State private var wait = 15
+    @AccessibilityFocusState private var atTop: Bool
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -813,6 +810,8 @@ struct MissedView: View {
                 if let said, !said.isEmpty { MathText("You put \(said)", size: 17, design: .default, color: Ink.soft) }
                 if let testNote { Text(testNote).font(.headline).padding(.top, 6) }
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityFocused($atTop)
             VStack(alignment: .leading, spacing: 4) {
                 Heading("What makes it work")
                 IdeaView(problem: problem)
@@ -829,6 +828,7 @@ struct MissedView: View {
         .padding(.horizontal, 20)
         .padding(.top, 24)
         .onReceive(tick) { _ in if wait > 0 { wait -= 1 } }
+        .task { try? await Task.sleep(for: .seconds(0.4)); atTop = true }
     }
 }
 

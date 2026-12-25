@@ -24,7 +24,8 @@ struct AlgeblockApp: App {
                     OnboardingView(isUpdate: hasSeenOnboarding, onDismiss: finishIntro)
                 }
                 .preferredColorScheme(.dark)
-                .task { screenTime.refreshAuthorizationStatus(); sync() }
+                .task { screenTime.refreshAuthorizationStatus(); sync(); screenTime.follow(modes.study) }
+                .onChange(of: modes.study) { screenTime.follow(modes.study) }
                 .onChange(of: screenTime.isAuthorized) { sync() }
                 .onChange(of: screenTime.blockedItems.map(\.id)) { sync() }
                 .onChange(of: scenePhase) {

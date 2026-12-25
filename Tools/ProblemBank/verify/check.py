@@ -58,7 +58,7 @@ R['p4.dim']=dim
 R['p4.spotE']=lambda t,n:'Line 2'
 R['p4.insphere']=lambda t,n:n[1]*n[2]/n[0] if n[2]<n[0] else n[1]*(n[0]/n[2])**2
 R['p4.rhor']=lambda t,n:4*quad(lambda r:fn(g1(t,r'ρ\(r\) = (.*?) μC'),'r')(r)*r*r,0,n[0])
-R['p4.flux']=lambda t,n:n[0]/(6 if 'ONE face' in t else 24 if 'do NOT' in t else 8 if 'corner' in t else 2 if 'one face' in t else 4)
+R['p4.flux']=lambda t,n:n[0]/(6 if 'a single face' in t else 24 if 'do not' in t else 8 if 'corner' in t else 2 if 'one face' in t else 4)
 def vgrad(t,n):
     f=fn(g1(t,r'V\(x, y\) = (.*?) volts'),'x','y');x,y=[num(a) for a in re.search(r'point \((.*?), (.*?)\)',t).groups()]
     return -d(lambda z:f(z,y),x) if 'Eₓ' in t else -d(lambda z:f(x,z),y)
@@ -140,7 +140,7 @@ def proj(t,n):
     return v*cs if 'very top' in t else (v*sn)**2/20 if 'high does it rise' in t else v*cs*2*v*sn/10 if 'How far' in t else cs
 R['p3.projpeak']=proj
 def inc(t,n):
-    s,c=[float(F(x)) for x in re.search(r'sinθ = (\S+) and cosθ = (\d+/\d+)',t).groups()];mu=float(F(g1(t,r'friction is (\d+(?:/\d+)?)')));return 10*s+(1 if 'UP' in t else -1)*mu*10*c
+    s,c=[float(F(x)) for x in re.search(r'sinθ = (\S+) and cosθ = (\d+/\d+)',t).groups()];mu=float(F(g1(t,r'friction is (\d+(?:/\d+)?)')));return 10*s+(1 if 'up (after' in t else -1)*mu*10*c
 R['p3.incfric']=inc
 R['p3.bank']=lambda t,n:n[2]**2/(10*n[0]/n[1])
 def pend(t,n):

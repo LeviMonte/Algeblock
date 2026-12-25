@@ -48,7 +48,7 @@ private let t_p4_rodstick: ProblemTemplate = T("p4.rodstick", "Rotational Dynami
     let w = Rat(3 * mk * v, L * (3 * mk + M))
     guard w.d <= 9 else { return nil }
     return Q("A rod of mass \(M) kg and length \(L) m hangs from a frictionless pivot at its top end (I = ⅓ML²). A \(mk) kg ball of clay moving horizontally at \(v) m/s hits the bottom end and sticks. Find the angular speed just after impact, in rad/s.", w,
-             "The pivot exerts a force during the hit. What quantity does that force NOT change?",
+             "The pivot exerts a force during the hit. What quantity does that force not change?",
              ["Before: L = mvL = \(mk)·\(v)·\(L) = \(mk * v * L)", "After: I = mL² + ⅓ML² = \(mk * L * L) + \((Rat(M * L * L, 3)).s) = \((Rat(mk * L * L) + Rat(M * L * L, 3)).s)", "ω = \(mk * v * L)/\((Rat(mk * L * L) + Rat(M * L * L, 3)).s) = \(w.s) rad/s"]) }
 
 private let t_p4_carousel: ProblemTemplate = T("p4.carousel", "Rotational Dynamics", "Pulling mass inward speeds up the spin",
@@ -192,7 +192,7 @@ private let t_p4_cmrod: ProblemTemplate = T("p4.cmrod", "Center of Mass", "Weigh
              ["M = ∫₀^\(L) (\(poly([b, a]))) dx = \(mass.s) kg", "∫₀^\(L) x(\(poly([b, a]))) dx = \(mom.s)", "x_cm = \(mom.s) ÷ \(mass.s) = \(x.s) m"]) }
 
 private let t_p4_irod: ProblemTemplate = T("p4.irod", "Rotational Dynamics", "Rotational inertia adds up r² dm",
-  "Distance is squared because a piece twice as far moves twice as fast AND has twice the lever arm. Mass far from the axis dominates.") { g in
+  "Distance is squared because a piece twice as far moves twice as fast and has twice the lever arm. Mass far from the axis dominates.") { g in
     let a = 3 * g.i(0, 5), b = 4 * g.i(0, 5), L = g.i(1, 4); guard a + b > 0 else { return nil }
     let r = polyInt([b, a, 0, 0], 0, L)
     return Q("A rod runs from x = 0 to x = \(L) m with linear density λ(x) = \(poly([b, a])) kg/m. Find its rotational inertia about an axis at x = 0, perpendicular to the rod, in kg·m².", r,
@@ -202,14 +202,14 @@ private let t_p4_irod: ProblemTemplate = T("p4.irod", "Rotational Dynamics", "Ro
 private let t_p4_stack: ProblemTemplate = T("p4.stack", "Newton's 2nd Law", "Friction is the only force that can accelerate the top block",
   "The top block can't accelerate faster than μg, because friction is all that pulls it. If the pair moves together, the whole system shares that limit.") { g in
     let a = g.i(1, 12), b = g.i(1, 20), mu = g.i(1, 9)
-    return Q("A \(a) kg block sits on a \(b) kg slab on a frictionless floor. The coefficient of static friction between them is 0.\(mu). What is the largest horizontal force you can apply to the SLAB without the top block slipping, in newtons? (g = 10)", mu * (a + b),
+    return Q("A \(a) kg block sits on a \(b) kg slab on a frictionless floor. The coefficient of static friction between them is 0.\(mu). What is the largest horizontal force you can apply to the slab without the top block slipping, in newtons? (g = 10)", mu * (a + b),
              "Which force makes the top block accelerate at all? What's its limit?",
              ["Top block: a_max = μg = \(mu) m/s²", "Whole system: F = (\(a) + \(b))·\(mu) = \(mu * (a + b)) N"]) }
 
 private let t_p4_stacktop: ProblemTemplate = T("p4.stacktop", "Newton's 2nd Law", "Ask which block friction is dragging along",
   "Now friction accelerates the slab, not the block. The slab's acceleration limit is μm₁g/m₂, and that sets the limit for the pair.") { g in
     let a = g.i(1, 12), b = g.i(1, 20), mu = g.i(1, 9); let r = Rat(mu * a * (a + b), b); guard r.d <= 6 else { return nil }
-    return Q("A \(a) kg block sits on a \(b) kg slab on a frictionless floor. The coefficient of static friction between them is 0.\(mu). What is the largest horizontal force you can apply to the TOP BLOCK without it slipping on the slab, in newtons? (g = 10)", r,
+    return Q("A \(a) kg block sits on a \(b) kg slab on a frictionless floor. The coefficient of static friction between them is 0.\(mu). What is the largest horizontal force you can apply to the top block without it slipping on the slab, in newtons? (g = 10)", r,
              "This time you pull the top block. What accelerates the slab?",
              ["Slab: friction ≤ 0.\(mu)·\(a)·10 = \(mu * a) N, so a_max = \(Rat(mu * a, b).s) m/s²", "System: F = (\(a) + \(b))·a_max = \(r.s) N"]) }
 
@@ -307,9 +307,9 @@ private let t_p4_rhor: ProblemTemplate = T("p4.rhor", "Gauss's Law", "Add up cha
 
 private let t_p4_flux: ProblemTemplate = T("p4.flux", "Gauss's Law", "Surround the charge with symmetry, then divide",
   "Total flux is q/ε₀ no matter the surface. Stack enough copies to center the charge, and each identical piece gets an equal share.") { g in
-    let k = g.i(1, 60), (p, d) = g.pick([("at the center of a cube. Find the flux through ONE face", 6), ("at one corner of a cube. Find the total flux through the whole cube", 8),
+    let k = g.i(1, 60), (p, d) = g.pick([("at the center of a cube. Find the flux through a single face", 6), ("at one corner of a cube. Find the total flux through the whole cube", 8),
         ("at the center of one face of a cube. Find the total flux through the whole cube", 2), ("at the midpoint of one edge of a cube. Find the total flux through the whole cube", 4),
-        ("at one corner of a cube. Find the flux through one of the three faces that do NOT touch the charge", 24)])
+        ("at one corner of a cube. Find the flux through one of the three faces that do not touch the charge", 24)])
     let r = Rat(k, d)
     return Q("A point charge q with q/ε₀ = \(k) N·m²/C sits \(p), in N·m²/C.", r,
              "How many identical cubes would you need to completely surround the charge?",
@@ -433,7 +433,7 @@ private let t_p4_solscale: ProblemTemplate = T("p4.solscale", "Faraday's Law", "
   "More turns make more field, and that field then links more turns. That's why L ∝ N², spread over the coil's length.") { g in
     let L0 = g.i(1, 60), n = g.i(2, 6), l = g.i(1, 6), r = g.i(1, 4); let a = Rat(L0 * n * n * r * r, l); guard a.d == 1, a.n <= 2500 else { return nil }
     return Q("A long solenoid has inductance \(L0) mH. A second one has \(n) times as many turns, \(l == 1 ? "the same length" : "\(l) times the length") and \(r == 1 ? "the same radius" : "\(r) times the radius"). Find its inductance in mH.", a,
-             "N affects the field AND the number of loops that field passes through. What power of N does that give?",
+             "N affects the field and the number of loops that field passes through. What power of N does that give?",
              ["L = μ₀N²A/ℓ", "Factor: \(n)²·\(r)²/\(l) = \(Rat(n * n * r * r, l).s)", "L = \(a.s) mH"]) }
 
 private let t_p4_lenz: ProblemTemplate = T("p4.lenz", "Faraday's Law", "The induced current fights the change, not the field",
@@ -445,7 +445,7 @@ private let t_p4_lenz: ProblemTemplate = T("p4.lenz", "Faraday's Law", "The indu
              "Which way must the loop's own field point to oppose the change?",
              ["Flux \(into ? "into" : "out of") the page is \(grow ? "increasing" : "decreasing")", "So the loop makes field \(ccw ? "out of" : "into") the page", "Right-hand rule: \(ccw ? "counterclockwise" : "clockwise")"]) }
 
-private let t_p4_pcharge: ProblemTemplate = T("p4.pcharge", "Electric Potential", "Potential adds as numbers; field adds as arrows",
+let t_p4_pcharge: ProblemTemplate = T("p4.pcharge", "Electric Potential", "Potential adds as numbers; field adds as arrows",
   "V is a scalar, so there are no components to break up. That's why energy methods beat force methods when charges are scattered around.") { g in
     let a = g.nz(9), b = g.nz(9), r1 = g.i(1, 6), r2 = g.i(1, 6); let v = Rat(9 * a, r1) + Rat(9 * b, r2); guard v.d == 1, v.n != 0 else { return nil }
     return Q("Point P is \(r1) m from a charge of \(m(a)) nC and \(r2) m from a charge of \(m(b)) nC. Find the electric potential at P in volts, relative to infinity. (k = 9 × 10⁹) Include the sign.", v,
@@ -455,5 +455,5 @@ private let t_p4_pcharge: ProblemTemplate = T("p4.pcharge", "Electric Potential"
 let physicsExpertEM: [ProblemTemplate] = [
     t_p4_insphere, t_p4_rhor, t_p4_flux, t_p4_vgrad, t_p4_dielectric, t_p4_capshare, t_p4_rcstart,
     t_p4_rcheat, t_p4_rl, t_p4_lc, t_p4_twoloop, t_p4_wirezero, t_p4_cyclo, t_p4_rails, t_p4_bt,
-    t_p4_qflow, t_p4_falloop, t_p4_ampwire, t_p4_solscale, t_p4_lenz, t_p4_pcharge,
+    t_p4_qflow, t_p4_falloop, t_p4_ampwire, t_p4_solscale, t_p4_lenz, 
 ]

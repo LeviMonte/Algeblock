@@ -10,7 +10,7 @@ import Foundation
 
 // MARK: - Electricity and magnetism
 
-private let t_p4_linecharge: ProblemTemplate = T("p4.linecharge", "Gauss's Law", "A line's field spreads around a circle, not a sphere",
+let t_p4_linecharge: ProblemTemplate = T("p4.linecharge", "Gauss's Law", "A line's field spreads around a circle, not a sphere",
   "Wrap the wire in a cylinder. Its side grows as r while the charge inside doesn't change, so E falls as 1/r instead of 1/r².") { g in
     let r = g.i(1, 30), s = g.i(1, 60), E = g.i(2, 400); guard r != s else { return nil }
     let a = Rat(E * r, s); guard a.d <= 6 else { return nil }
@@ -28,7 +28,7 @@ private let t_p4_sheets: ProblemTemplate = T("p4.sheets", "Gauss's Law", "Fields
               neg ? "B pulls toward itself." : "B pushes away from itself.",
               mid == neg ? "Same direction: \(a) + \(b) = \(v) N/C" : "Opposite directions: |\(a) − \(b)| = \(v) N/C"]) }
 
-private let t_p4_shell: ProblemTemplate = T("p4.shell", "Conductors", "There's no field inside metal, so the inner wall cancels what it surrounds",
+let t_p4_shell: ProblemTemplate = T("p4.shell", "Conductors", "There's no field inside metal, so the inner wall cancels what it surrounds",
   "Draw a Gaussian surface inside the metal. E is zero there, so the charge it encloses must be zero. Whatever the inner wall used up has to be made up on the outside.") { g in
     let q = g.nz(60), S = g.nz(60), outer = g.i(0, 1) == 0
     return Q("A \(m(q)) nC point charge sits at the center of a hollow metal ball that carries a net charge of \(m(S)) nC. How much charge is on the ball's \(outer ? "outer" : "inner") surface, in nC?", outer ? q + S : -q,
@@ -62,20 +62,20 @@ private let t_p4_biot: ProblemTemplate = T("p4.biot", "Magnetism", "Only the cur
 
 private let t_p4_looptorque: ProblemTemplate = T("p4.looptorque", "Magnetism", "A field twists a loop until it faces along the field",
   "The forces on opposite sides are equal and opposite but not lined up, so they cancel as a push and survive as a twist: τ = NIAB sin θ.") { g in
-    let N = 10 * g.i(1, 20), I = g.i(1, 6), s = g.i(1, 5), b = g.i(1, 9), th = g.pick([90, 30, 0])
-    let a = Rat(N * I * s * s * b, 1000) * (th == 90 ? Rat(1) : th == 30 ? Rat(1, 2) : Rat(0)); guard a.d <= 50 else { return nil }
-    return Q("A square coil with \(N) turns and sides of \(s)0 cm carries \(I) A in a uniform 0.\(b) T field. The line perpendicular to the coil's face makes a \(th)° angle with the field. Find the torque on the coil, in N·m.", a,
+    let N = 10 * g.i(1, 20), I = g.i(1, 6), s = g.i(1, 5), b = g.i(1, 9), th = g.pick([90, 30]), plane = g.i(0, 1) == 0
+    let a = Rat(N * I * s * s * b, 1000) * (th == 90 ? Rat(1) : Rat(1, 2)); guard a.d <= 50 else { return nil }
+    return Q("A square coil with \(N) turns and sides of \(s)0 cm carries \(I) A in a uniform 0.\(b) T field. \(plane ? "The flat face of the coil \(th == 90 ? "lies along the field, at a 0° angle to it" : "is tilted at a 60° angle to the field")." : "The line perpendicular to the coil's face makes a \(th)° angle with the field.") Find the torque on the coil, in N·m.", a,
              "What would the torque be if the coil already faced straight along the field?",
-             ["τ = NIAB sin θ", "A = (0.\(s) m)² = \(Rat(s * s, 100).s) m²", "sin \(th)° = \(th == 90 ? "1" : th == 30 ? "1/2" : "0")", "τ = \(a.s) N·m"]) }
+             [plane ? "θ is measured from the perpendicular, so θ = 90° − \(90 - th)° = \(th)°" : "τ = NIAB sin θ, with θ = \(th)°", "A = (0.\(s) m)² = \(Rat(s * s, 100).s) m²", "sin \(th)° = \(th == 90 ? "1" : "1/2")", "τ = NIAB sin θ = \(a.s) N·m"]) }
 
-private let t_p4_rctau: ProblemTemplate = T("p4.rctau", "Circuits", "RC sets the clock",
+let t_p4_rctau: ProblemTemplate = T("p4.rctau", "Circuits", "RC sets the clock",
   "Current depends on the charge that's left, so the capacitor loses the same fraction in every stretch of time. In each time RC, it drops by a factor of e.") { g in
     let R = g.i(1, 60), c = g.i(1, 60), k = g.i(1, 5); guard R * c * k <= 2500 else { return nil }
     return Q("A \(c) μF capacitor is charged up, then discharged through a \(R) kΩ resistor. How long until its voltage is 1/\(k == 1 ? "e" : "e" + sup(k)) of what it started at, in milliseconds?", R * c * k,
              "What number with units of time can you make from R and C?",
              ["V = V₀e^(−t/RC)", "RC = \(R) kΩ · \(c) μF = \(R * c) ms", "t = \(k == 1 ? "" : "\(k)")RC = \(R * c * k) ms"]) }
 
-private let t_p4_rltau: ProblemTemplate = T("p4.rltau", "Circuits", "An inductor makes current take its time",
+let t_p4_rltau: ProblemTemplate = T("p4.rltau", "Circuits", "An inductor makes current take its time",
   "Changing the current costs voltage, L dI/dt. As the current climbs, the resistor takes more of the battery's voltage and less is left to keep it climbing.") { g in
     let R = g.i(1, 40), L = g.i(1, 600), V = R * g.i(1, 12), w = g.i(0, 1)
     if w == 0 { let t = Rat(L, R); guard t.d <= 6 else { return nil }
@@ -83,7 +83,7 @@ private let t_p4_rltau: ProblemTemplate = T("p4.rltau", "Circuits", "An inductor
     let i = g.i(1, V / R); let a = Rat((V - i * R) * 1000, L); guard a.d <= 4, i * R < V else { return nil }
     return Q("A \(V) V battery is connected to a \(R) Ω resistor in series with a \(L) mH inductor. How fast is the current growing at the moment it reaches \(i) A, in A/s?", a, "How much of the battery's voltage is the resistor using right then?", ["\(V) = \(i)·\(R) + L dI/dt", "L dI/dt = \(V - i * R) V", "dI/dt = \(V - i * R)/0.\(String(repeating: "0", count: max(0, 3 - String(L).count)))\(L) = \(a.s) A/s"]) }
 
-private let t_p4_wirepair: ProblemTemplate = T("p4.wirepair", "Magnetism", "Each wire sits in the other one's field",
+let t_p4_wirepair: ProblemTemplate = T("p4.wirepair", "Magnetism", "Each wire sits in the other one's field",
   "One wire makes B ∝ I₁/d, and the other feels F = I₂LB. So the force goes as the product of the currents over the distance.") { g in
     let F = g.i(1, 120), a = g.i(1, 6), b = g.i(1, 6), c = g.i(2, 6); let r = Rat(F * a * b, c); guard r.d <= 6, a * b > 1 else { return nil }
     func times(_ n: Int) -> String { n == 1 ? "kept the same" : "multiplied by \(n)" }
@@ -97,7 +97,7 @@ private let t_p4_floatwire: ProblemTemplate = T("p4.floatwire", "Magnetism", "A 
     return Q("A straight wire \(L) m long with a mass of \(mg)0 g lies horizontally in a horizontal 0.\(b) T field at right angles to it. What current \(k == 0 ? "makes it float" : "makes it accelerate upward at 10 m/s²"), in amps? (g = 10)", a,
              "Draw the forces on the wire. What must the magnetic one equal?", ["Weight = 0.\(mg < 10 ? "0\(mg)" : "\(mg)") kg · 10 = \(Rat(mg, 10).s) N", k == 0 ? "BIL = mg" : "BIL − mg = ma, so BIL = 2mg", "I = \(a.s) A"]) }
 
-private let t_p4_indenergy: ProblemTemplate = T("p4.indenergy", "Faraday's Law", "A current keeps energy in its field",
+let t_p4_indenergy: ProblemTemplate = T("p4.indenergy", "Faraday's Law", "A current keeps energy in its field",
   "Building up a current means pushing against its own EMF. That work isn't lost: ½LI² is stored, and it all comes back when the current stops.") { g in
     let L = g.i(1, 60), I = g.i(1, 9), k = g.i(2, 6), w = g.i(0, 1)
     if w == 0 { return Q("A \(2 * L) mH inductor carries \(I) A. How much energy is stored in it, in millijoules?", L * I * I, "What's this like for a moving mass, ½mv²?", ["U = ½LI²", "= ½·\(2 * L)·\(I * I) = \(L * I * I) mJ"]) }
@@ -105,8 +105,8 @@ private let t_p4_indenergy: ProblemTemplate = T("p4.indenergy", "Faraday's Law",
     return Q("The current in a \(2 * L) mH inductor goes from \(I) A up to \(k * I) A. How much more energy does it store than before, in millijoules?", d, "Is it enough to square the change in current?", ["U = ½LI²", "½·\(2 * L)·(\(k * I)² − \(I)²) = \(L)·\(k * k * I * I - I * I)", "= \(d) mJ"]) }
 
 let physicsExpertMoreEM: [ProblemTemplate] = [
-    t_p4_linecharge, t_p4_sheets, t_p4_shell, t_p4_arcv, t_p4_rodfield, t_p4_biot, t_p4_looptorque,
-    t_p4_rctau, t_p4_rltau, t_p4_wirepair, t_p4_floatwire, t_p4_indenergy,
+    t_p4_sheets, t_p4_arcv, t_p4_rodfield, t_p4_biot, t_p4_looptorque,
+    t_p4_floatwire, 
 ]
 
 // MARK: - Mechanics
@@ -135,7 +135,7 @@ private let t_p4_escape: ProblemTemplate = T("p4.escape", "Gravitation", "To esc
 
 private let t_p4_coast: ProblemTemplate = T("p4.coast", "Drag", "If drag grows with speed, the speed fades but never quite hits zero",
   "m dv/dt = −bv says the rate of loss is proportional to what's left. That's exponential decay with a time constant of m/b.") { g in
-    let mk = g.i(1, 120), b = g.i(1, 30), v = g.i(2, 40), k = g.i(1, 4); let t = Rat(mk * k, b); guard t.d <= 6 else { return nil }
+    let mk = 5 * g.i(4, 30), b = g.i(1, 30), v = g.i(2, 6), k = g.i(1, 4); let t = Rat(mk * k, b); guard t.d <= 6 else { return nil }
     return Q("A \(mk) kg canoe is gliding at \(v) m/s when you stop paddling. The water drags on it with F = −\(co(b, "v")) (SI units). How long until it has slowed to \(v)/\(k == 1 ? "e" : "e" + sup(k)) m/s, in seconds?", t,
              "Write Newton's second law. What function is proportional to its own slope?", ["\(mk) dv/dt = −\(co(b, "v"))", "v = \(v)e^(−\(b)t/\(mk))", "\(b)t/\(mk) = \(k), so t = \(t.s) s"]) }
 
@@ -169,10 +169,11 @@ private let t_i4_undet: ProblemTemplate = T("i4.undet", "Differential Equations"
     let K = Rat(c, v)
     return Q("One solution of \(ode(p, q)) = \(co(c, "e^(\(co(k, "x")))")) has the form y = Ke^(\(co(k, "x"))). Find K.", K, "What do y′ and y″ turn into for that guess?", ["y′ = \(co(k, "y")) and y″ = \(k * k == 1 ? "" : "\(k * k)")y", "K(\(k * k)\(tail(p * k))\(tail(q))) = \(m(c))", "K = \(K.s)"]) }
 
-private let t_i4_reson: ProblemTemplate = T("i4.reson", "Differential Equations", "Push in time with the swing and it keeps growing",
-  "At its natural frequency, every push arrives when the mass is already moving that way. Nothing cancels, so the swings grow without limit.") { g in
-    let M = g.i(1, 12), w = g.i(1, 14), F = g.i(1, 20); guard M * w * w <= 900 else { return nil }
-    return Q("A mass on a spring with no friction follows \(co(M, "y″")) + \(co(M * w * w, "y")) = \(co(F, "cos(ωt)")). For which positive ω do the swings grow without limit?", w, "How fast would it swing by itself, with nobody pushing?", ["By itself: ω₀² = \(M * w * w)/\(M) = \(w * w)", "Resonance when ω = ω₀ = \(w)"]) }
+private let t_i4_reson: ProblemTemplate = T("i4.reson", "Differential Equations", "Friction makes the best pushing speed a little slower",
+  "The steady swings have size F/√((k − mω²)² + (bω)²). Making the bottom as small as possible lands a bit under the natural frequency, and more friction pulls it lower.") { g in
+    let M = g.i(1, 5), b = g.i(1, 12), k = g.i(2, 200), F = g.i(1, 20); let w2 = Rat(k, M) - Rat(b * b, 2 * M * M); guard w2.n > 0, w2.d <= 8 else { return nil }
+    return Q("A mass on a spring with friction follows \(co(M, "y″")) + \(co(b, "y′")) + \(co(k, "y")) = \(co(F, "cos(ωt)")). At what value of ω² are the steady swings biggest?", w2, "Which part of the amplitude depends on ω, and is it on the top or the bottom?",
+             ["Make (\(k) − \(co(M, "ω²")))² + \(co(b * b, "ω²")) as small as possible", "Let u = ω²: −\(2 * M)(\(k) − \(co(M, "u"))) + \(b * b) = 0", "u = \(w2.s)"]) }
 
 private let t_i4_laplace: ProblemTemplate = T("i4.laplace", "Differential Equations", "Multiplying by e^(at) slides the Laplace transform over by a",
   "∫e^(−st)·e^(at)f(t) dt is the same integral with s − a where s used to be. So one table entry covers every exponential.") { g in

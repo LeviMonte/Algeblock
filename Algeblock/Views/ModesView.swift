@@ -13,14 +13,15 @@ struct ModesView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editing: FocusMode?
     @State private var failed = false
+    @State private var settingUpStudy = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("Everything you block stays locked until it's over, even if you've earned time. None of it uses your daily minutes.")
+                    Text("For when you're doing something else. None of these use your daily minutes.")
                         .foregroundStyle(Ink.soft)
-                    ForEach(modes.modes) { row($0) }
+                    ForEach(modes.modes) { if $0.kind == .study { studyRow($0) } else { row($0) } }
                     if failed {
                         Text("iOS wouldn't schedule the end of it, so nothing started. Try again in a moment.").foregroundStyle(Ink.red)
                     }
@@ -36,9 +37,28 @@ struct ModesView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
             .sheet(item: $editing) { ModeEditor(mode: $0) }
+            .sheet(isPresented: $settingUpStudy) { StudySetup(plan: modes.lastStudyPlan) { modes.startStudy($0); dismiss() } }
             .onAppear { modes.refresh() }
         }
         .tint(Ink.mark)
+    }
+
+    private func studyRow(_ m: FocusMode) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 14) {
+                Image(systemName: m.symbol).font(.title2).foregroundStyle(Ink.mark).frame(width: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(m.name).font(.padHeading)
+                    Text("Everything's locked while you work. Everything's open on breaks.").font(.subheadline).foregroundStyle(Ink.soft)
+                }
+            }
+            Button(screenTime.session != nil ? "Something's already running" : "Set up a session") { settingUpStudy = true }
+                .buttonStyle(SolidButton()).disabled(screenTime.session != nil)
+            let week = modes.minutesThisWeek(m.id)
+            if week > 0 { Text("\(week) min this week").font(.subheadline).foregroundStyle(Ink.soft) }
+        }
+        .foregroundStyle(Ink.ink)
+        .card()
     }
 
     private func row(_ m: FocusMode) -> some View {

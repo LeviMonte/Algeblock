@@ -43,7 +43,7 @@ struct SettingsView: View {
 
     /// Read from the bundle so it can't drift from MARKETING_VERSION.
     private static var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
     }
 
     var body: some View {
@@ -130,7 +130,7 @@ struct SettingsView: View {
                     MathEngine.shared.resetMastery()
                 }
             } message: {
-                Text("Erases your stats, streak, unlocked levels and what you've mastered. Your limits, blocked apps and today's used time stay, and problems you've already seen won't come back.")
+                Text("Erases your stats, streak and what you've mastered. Levels you've opened stay open. Your limits, blocked apps and today's used time stay, and problems you've already seen won't come back.")
             }
         }
     }
@@ -150,7 +150,7 @@ struct SettingsView: View {
         HStack {
             Text("\(text) \(at.formatted(.relative(presentation: .named)))").foregroundStyle(Ink.soft)
             Spacer()
-            Button("Cancel") { diet.cancelPending() }
+            Button("Cancel") { diet.cancelPendingCap() }
         }
         .font(.subheadline)
     }

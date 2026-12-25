@@ -2,7 +2,7 @@
 //  FocusModes.swift
 //  Algeblock
 //
-//  Gym, study and meals.
+//  Gym, study and meals. Study has its own rules; see StudySession.
 //
 //  A mode opens only the apps you picked for it. Everything else you block stays
 //  shut until it ends, even with time in the bank, and none of it touches your
@@ -44,7 +44,7 @@ struct FocusMode: Codable, Equatable, Identifiable {
     var line: String {
         switch kind {
         case .gym:   "Just your workout apps."
-        case .study: openIDs.isEmpty ? "Nothing unlocks until you're done." : "Just what you study with."
+        case .study: "Work rounds, with real breaks."
         case .meal:  "Talk to whoever's there."
         }
     }
@@ -65,6 +65,7 @@ final class FocusModes: ObservableObject {
     struct PendingList: Codable, Equatable { var list: OpenList; var at: Date }
 
     private enum Keys {
+        static let study = "mg_study", studyPlan = "mg_studyPlan", breaks = "mg_studyBreaks", free = "mg_modeFree"
         static let modes = "mg_modes", pending = "mg_modesPending", runs = "mg_modeRuns", opened = "mg_modeOpened"
         static let open = "mg_alwaysOpenList", openPending = "mg_alwaysOpenPending", setupDay = "mg_modesSetupDay"
     }
@@ -75,6 +76,14 @@ final class FocusModes: ObservableObject {
     @Published private(set) var runs: [String: [String: Int]]
     /// Minutes modes have held something open today, whatever happens to the mode later.
     private var opened: [String: Int]
+    /// Day → minutes something was open without using the limit: modes that open
+    /// apps, and study breaks. Progress draws it, so it can't hide.
+    @Published private(set) var free: [String: Int]
+    /// The study session that's on, if any.
+    @Published private(set) var study: StudySession?
+    /// What you set up last time.
+    private(set) var lastStudyPlan: StudyPlan
+    private var breaks: [String: Int]
     /// Never locked: music, maps, whatever you truly need.
     @Published private(set) var alwaysOpen: OpenList?
     @Published private(set) var pendingOpen: PendingList?
@@ -94,9 +103,16 @@ final class FocusModes: ObservableObject {
         pending     = load(Keys.pending) ?? [:]
         runs        = load(Keys.runs) ?? [:]
         opened      = load(Keys.opened) ?? [:]
+        free        = load(Keys.free) ?? [:]
+        study       = load(Keys.study)
+        lastStudyPlan = load(Keys.studyPlan) ?? StudyPlan()
+        breaks      = load(Keys.breaks) ?? [:]
         alwaysOpen  = load(Keys.open)
         pendingOpen = load(Keys.openPending)
         if defaults.object(forKey: Keys.setupDay) == nil { defaults.set(now(), forKey: Keys.setupDay) }
+        // Study used to be able to hold apps open.
+        if let i = modes.firstIndex(where: { $0.kind == .study }) { modes[i].opens = nil; modes[i].openIDs = [] }
+        pending[FocusMode.Kind.study.rawValue] = nil
         refresh()
     }
 
@@ -109,6 +125,7 @@ final class FocusModes: ObservableObject {
     }
 
     func refresh() {
+        tickStudy()
         for (id, p) in pending where p.at <= now() {
             if let i = modes.firstIndex(where: { $0.id == id }) { modes[i] = p.mode }
             pending[id] = nil
@@ -170,7 +187,7 @@ final class FocusModes: ObservableObject {
 
     func recordStart(_ m: FocusMode) {
         runs[today, default: [:]][m.id, default: 0] += m.minutes
-        if !m.openIDs.isEmpty { opened = [today: openMinutesToday + m.minutes] }
+        if !m.openIDs.isEmpty { opened = [today: openMinutesToday + m.minutes]; addFree(m.minutes) }
         if runs.count > 60 { for k in runs.keys.sorted().dropLast(56) { runs[k] = nil } }
         save()
     }
@@ -178,14 +195,57 @@ final class FocusModes: ObservableObject {
     func recordEarlyEnd(_ id: String, secondsLeft: Int) {
         guard let had = runs[today]?[id] else { return }
         runs[today]?[id] = max(0, had - secondsLeft / 60)
+        if modes.first(where: { $0.id == id })?.openIDs.isEmpty == false { addFree(-secondsLeft / 60) }
         save()
     }
+
+    private func addFree(_ minutes: Int) {
+        free[today] = max(0, free[today, default: 0] + minutes)
+        if free.count > 60 { for k in free.keys.sorted().dropLast(56) { free[k] = nil } }
+    }
+
+    // MARK: Studying
+
+    /// Whether a break right now would open the apps.
+    var breakOpensApps: Bool {
+        guard let s = study else { return false }
+        return breaks[today, default: 0] + s.plan.rest <= StudyPlan.freeBreakMinutesPerDay
+    }
+
+    func startStudy(_ plan: StudyPlan) {
+        lastStudyPlan = plan
+        study = StudySession(plan: plan, now: now())
+        save()
+    }
+
+    /// Moves the session along and counts any round that just finished. Cheap, so
+    /// it can run every second.
+    func tickStudy() {
+        guard var s = study else { return }
+        let before = s
+        s.advance(to: now())
+        guard s != before else { return }
+        let rounds = s.roundsFinished - before.roundsFinished
+        if rounds > 0 { runs[today, default: [:]][FocusMode.Kind.study.rawValue, default: 0] += rounds * s.plan.work }
+        study = s
+        save()
+    }
+
+    /// `opensApps` is whether the apps really did open.
+    func startBreak(opensApps: Bool) {
+        study?.startBreak(at: now(), opensApps: opensApps)
+        if opensApps, let s = study { breaks = [today: breaks[today, default: 0] + s.plan.rest]; addFree(s.plan.rest) }
+        save()
+    }
+    func backToWork() { study?.backToWork(at: now()); save() }
+    func endStudy() { study = nil; save() }
 
     func minutesThisWeek(_ id: String) -> Int { lastSevenDays().reduce(0) { $0 + (runs[$1]?[id] ?? 0) } }
 
     private func save() {
         func put<T: Encodable>(_ v: T?, _ key: String) { d.set(v.flatMap { try? JSONEncoder().encode($0) }, forKey: key) }
         put(modes, Keys.modes); put(pending, Keys.pending); put(runs, Keys.runs); put(opened, Keys.opened)
+        put(free, Keys.free); put(study, Keys.study); put(lastStudyPlan, Keys.studyPlan); put(breaks, Keys.breaks)
         put(alwaysOpen, Keys.open); put(pendingOpen, Keys.openPending)
     }
 }

@@ -6,7 +6,7 @@ import Foundation
 
 private let t_a1_lin: ProblemTemplate = T("a1.lin", "Linear Equation", "Undo what was done to x, in reverse order",
   "An equation is a balance. Doing the same thing to both sides keeps it level, so you can peel off layers until x stands alone.") { g in
-    let a = g.nz(12), x = g.nz(12), b = g.nz(30); return Q("Solve for x: \(poly([a, b])) = \(m(a * x + b))", x, "What was the last thing done to x?", ["\(co(a, "x")) = \(m(a * x))", "x = \(m(x))"]) }
+    let a = g.nz(12), x = g.nz(12), b = g.nz(30); guard a != 1 else { return nil }; return Q("Solve for x: \(poly([a, b])) = \(m(a * x + b))", x, "What was the last thing done to x?", ["\(b > 0 ? "Subtract" : "Add") \(abs(b)): \(co(a, "x")) = \(m(a * x))", "x = \(m(x))"]) }
 
 private let t_a1_both: ProblemTemplate = T("a1.both", "Linear Equation", "Collect the x's on one side",
   "Subtracting the smaller x-term from both sides is just removing equal weights from a balance.") { g in
@@ -30,7 +30,7 @@ private let t_a1_think: ProblemTemplate = T("a1.think", "Reasoning", "You can so
 
 private let t_a1_ages: ProblemTemplate = T("a1.ages", "Linear Equation", "Name the unknown, then translate each sentence",
   "The difference between two ages never changes. Both people get older at the same rate.") { g in
-    let k = g.i(2, 6), y = g.i(2, 20), n = g.i(1, 20), k0 = g.i(2, 9); let d = (k - 1) * (y + n), old = y + d; _ = k0; guard old <= 90 else { return nil }
+    let k = g.i(2, 6), y = g.i(2, 20), n = g.i(1, 20), k0 = g.i(2, 9); let d = (k - 1) * (y + n), old = y + d; _ = k0; guard d >= 18, d <= 42, y <= 18 else { return nil }
     return Q("A mother is \(d) years older than her son. In \(n) year\(n == 1 ? "" : "s") she will be exactly \(k) times his age. How old is the son now?", y, "What about their ages never changes?", ["In \(n) years: s + \(d) + \(n) = \(k)(s + \(n))", "\(co(k - 1, "s")) = \(d) + \(n) − \(k * n)", "s = \(y)"]) }
 
 private let t_a1_rate: ProblemTemplate = T("a1.rate", "Rates", "Add rates, not times",
@@ -42,7 +42,7 @@ private let t_a1_ineq: ProblemTemplate = T("a1.ineq", "Linear Equation", "Multip
   "3 < 5, but −3 > −5. Negation mirrors the number line, so the order reverses.") { g in
     let a = g.i(2, 9), n = g.nz(15), r = g.i(1, a), b = g.nz(20); // −a x + b > c  → x < (b−c)/a ; largest integer
     let c = b - (a * n + r); // x < n + r/a → largest integer n
-    return Q("What is the LARGEST whole number (integer) x with \(poly([-a, b])) > \(m(c))?", n, "What happens to > when you divide by \(m(-a))?", ["\(m(-a))x > \(m(c - b))", "x < \(Rat(a * n + r, a).s)", "Largest integer: \(m(n))"]) }
+    return Q("What is the largest whole number (integer) x with \(poly([-a, b])) > \(m(c))?", n, "What happens to > when you divide by \(m(-a))?", ["\(m(-a))x > \(m(c - b))", "x < \(Rat(a * n + r, a).s)", "Largest integer: \(m(n))"]) }
 
 let algebraBasic: [ProblemTemplate] = [
     t_a1_lin, t_a1_both, t_a1_dist, t_a1_frac, t_a1_think, t_a1_ages, t_a1_rate, t_a1_ineq,
@@ -56,7 +56,7 @@ private let t_a2_factor: ProblemTemplate = T("a2.factor", "Factoring", "Find two
 private let t_a2_factor2: ProblemTemplate = T("a2.factor2", "Factoring", "With a leading coefficient, split the middle term",
   "Look for two numbers that multiply to a·c and add to b. Then group, and a shared factor appears.") { g in
     let a = g.i(2, 6), p = g.nz(9), q = g.nz(9); let r = Rat(-p, a); guard r.d == a, r != Rat(-q) else { return nil }
-    return Q("One solution of \(poly([a, a * q + p, p * q])) = 0 is an integer. Find the OTHER solution.", r, "What multiplies to \(m(a * p * q)) and adds to \(m(a * q + p))?", ["(\(poly([a, p])))(x\(tail(q))) = 0", "Integer root: \(m(-q))", "Other: \(r.s)"]) }
+    return Q("One solution of \(poly([a, a * q + p, p * q])) = 0 is an integer. Find the other solution.", r, "What multiplies to \(m(a * p * q)) and adds to \(m(a * q + p))?", ["(\(poly([a, p])))(x\(tail(q))) = 0", "Integer root: \(m(-q))", "Other: \(r.s)"]) }
 
 private let t_a2_disc: ProblemTemplate = T("a2.disc", "Quadratic Formula", "The discriminant counts solutions before you solve",
   "The ± only matters if what's under the root is positive. Zero gives one solution, and negative gives none.") { g in
@@ -83,7 +83,10 @@ private let t_a2_sys: ProblemTemplate = T("a2.sys", "Systems of Equations", "Com
   "Both equations are true at once, so any sum of multiples of them is also true. Choose the multiples that remove a letter.") { g in
     let x = g.nz(9), y = g.nz(9), a = g.nz(6), b = g.nz(6), c = g.nz(6), d = g.nz(6); guard a * d != b * c else { return nil }
     let wx = g.i(0, 1) == 0
-    return Q("\(terms([(a, "x"), (b, "y")])) = \(m(a * x + b * y)) and \(terms([(c, "x"), (d, "y")])) = \(m(c * x + d * y)). Find \(wx ? "x" : "y").", wx ? x : y, "What could you multiply each equation by so the \(wx ? "y" : "x")'s cancel?", ["Eliminate \(wx ? "y" : "x")", "(x, y) = (\(m(x)), \(m(y)))"]) }
+    return Q("\(terms([(a, "x"), (b, "y")])) = \(m(a * x + b * y)) and \(terms([(c, "x"), (d, "y")])) = \(m(c * x + d * y)). Find \(wx ? "x" : "y").", wx ? x : y, "What could you multiply each equation by so the \(wx ? "y" : "x")'s cancel?", {
+            // Scale each equation by the other's coefficient on the letter that goes.
+            let (p, q) = wx ? (d, b) : (c, a), e1 = a * x + b * y, e2 = c * x + d * y, k = wx ? a * d - c * b : b * c - d * a
+            return ["First equation × \(m(p)), second × \(m(q)), then subtract", "\(co(k, wx ? "x" : "y")) = \(m(e1 * p)) − \(e2 * q < 0 ? "(\(m(e2 * q)))" : m(e2 * q)) = \(m(e1 * p - e2 * q))", "\(wx ? "x" : "y") = \(m(wx ? x : y))"] }()) }
 
 private let t_a2_sysexpr: ProblemTemplate = T("a2.sysexpr", "Systems of Equations", "Look at what you're asked for before solving",
   "Sometimes adding the two equations gives the answer directly. The individual values never matter.") { g in
@@ -105,7 +108,7 @@ private let t_a2_absv: ProblemTemplate = T("a2.absv", "Absolute Value", "|x − 
 
 private let t_a2_remainder: ProblemTemplate = T("a2.remainder", "Polynomials", "The remainder is just the value at the root",
   "P(x) = (x − a)Q(x) + R. Put in x = a and the first part vanishes, leaving R. No long division needed.") { g in
-    let cs = [g.nz(4), g.nz(6), g.nz(9), g.nz(12)], a = g.nz(3); return Q("Find the remainder when \(poly(cs)) is divided by x\(tail(-a)).", polyVal(cs, a), "What value of x makes the divisor zero?", ["R = P(\(m(a)))", "= \(m(polyVal(cs, a)))"]) }
+    let cs = [g.nz(4), g.nz(6), g.nz(9), g.nz(12)], a = g.nz(3); return Q("Find the remainder when \(poly(cs)) is divided by x\(tail(-a)).", polyVal(cs, a), "What value of x makes the divisor zero?", ["R = P(\(m(a)))", "= \(sum([cs[0] * a * a * a, cs[1] * a * a, cs[2] * a, cs[3]])) = \(m(polyVal(cs, a)))"]) }
 
 let algebraIntermediate: [ProblemTemplate] = [
     t_a2_factor, t_a2_factor2, t_a2_disc, t_a2_quadform, t_a2_vieta, t_a2_sys, t_a2_sysexpr, t_a2_nosol,
@@ -165,7 +168,7 @@ private let t_a3_minsum: ProblemTemplate = T("a3.minsum", "Completing the Square
 private let t_a3_inverse: ProblemTemplate = T("a3.inverse", "Functions", "The inverse answers: what input gives this output?",
   "You rarely need a formula for f⁻¹. Set f(x) equal to the number and solve.") { g in
     let a = g.nz(6), b = g.nz(12), c = g.nz(5), d = g.nz(9), x = g.nz(9); let den = c * x + d; guard den != 0, a * d != b * c, (a * x + b) % den == 0 else { return nil }
-    return Q("f(x) = (\(poly([a, b])))/(\(poly([c, d]))). Find f⁻¹(\(m((a * x + b) / den))).", x, "What is this really asking about x?", ["Solve (\(poly([a, b])))/(\(poly([c, d]))) = \(m((a * x + b) / den))", "x = \(m(x))"]) }
+    return Q("f(x) = (\(poly([a, b])))/(\(poly([c, d]))). Find f⁻¹(\(m((a * x + b) / den))).", x, "What is this really asking about x?", { let v = (a * x + b) / den, k = a - v * c; return ["(\(poly([a, b])))/(\(poly([c, d]))) = \(m(v))", "\(poly([a, b])) = \(v * c == 0 ? "0" : poly([v * c, v * d]))", "\(co(k, "x")) = \(m(v * d - b))", "x = \(m(x))"] }()) }
 
 private let t_a3_ratsimp: ProblemTemplate = T("a3.ratsimp", "Rational Equations", "Multiply out, then throw away forbidden values",
   "Clearing denominators can create a ‘solution’ that makes one of them zero. That one was never allowed.") { g in
@@ -229,13 +232,14 @@ private let t_a4_mod: ProblemTemplate = T("a4.mod", "Number Theory", "Only remai
   "The last digit of a product depends only on last digits. With finitely many remainders, powers must fall into a cycle.") { g in
     let a = g.i(2, 60), n = g.i(20, 400), md = g.pick([10, 7, 5, 9, 11, 13]); guard a % md != 0, a % md != 1 else { return nil }; var r = 1; for _ in 0..<n { r = r * (a % md) % md }
     var cyc: [Int] = []; var x = 1; for _ in 0..<md { x = x * (a % md) % md; if cyc.contains(x) { break }; cyc.append(x) }
+    guard cyc.count > 1 else { return nil }
     return Q(md == 10 ? "What is the last digit of \(a)^\(n)?" : "Find the remainder when \(a)^\(n) is divided by \(md).", r, "Compute the first few powers. When do the remainders start repeating?", ["Remainders of \(a), \(a)², \(a)³, … cycle: \(cyc.map(String.init).joined(separator: ", "))", "Cycle length \(cyc.count); position \(n) lands on \(r)"]) }
 
 private let t_a4_divs: ProblemTemplate = T("a4.divs", "Number Theory", "Build a divisor by choosing a power of each prime",
   "Each prime's exponent can be anything from 0 up to its power in n. The choices are independent, so multiply.") { g in
     let a = g.i(1, 6), b = g.i(1, 4), c = g.i(0, 2), e = g.i(0, 1); let n = ipow(2, a) * ipow(3, b) * ipow(5, c) * ipow(7, e); guard n <= 40000 else { return nil }; let odd = g.i(0, 2)
     let v = odd == 0 ? (a + 1) * (b + 1) * (c + 1) * (e + 1) : (odd == 1 ? (b + 1) * (c + 1) * (e + 1) : a * (b + 1) * (c + 1) * (e + 1))
-    return Q("How many positive \(["", "ODD ", "EVEN "][odd])divisors does \(n) have?", v, "Write \(n) as a product of primes. How is each divisor built?", ["\(n) = \([(2, a), (3, b), (5, c), (7, e)].filter { $0.1 > 0 }.map { "\($0.0)\($0.1 == 1 ? "" : sup($0.1))" }.joined(separator: "·"))", odd == 0 ? "Each exponent can be 0 up to its power" : (odd == 1 ? "Odd: no 2s allowed" : "Even: at least one 2"), "\(v)"]) }
+    return Q("How many positive \(["", "odd ", "even "][odd])divisors does \(n) have?", v, "Write \(n) as a product of primes. How is each divisor built?", ["\(n) = \([(2, a), (3, b), (5, c), (7, e)].filter { $0.1 > 0 }.map { "\($0.0)\($0.1 == 1 ? "" : sup($0.1))" }.joined(separator: "·"))", odd == 0 ? "Each exponent can be 0 up to its power" : (odd == 1 ? "Odd: no 2s allowed" : "Even: at least one 2"), "\(v)"]) }
 
 private let t_a4_funceq: ProblemTemplate = T("a4.funceq", "Functions", "Plug in the partner value and solve the pair",
   "If the rule links f(x) and f(c − x), using it twice gives two equations in the same two unknowns.") { g in

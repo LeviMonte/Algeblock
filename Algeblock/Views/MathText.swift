@@ -262,16 +262,18 @@ enum MathNotation {
                 op = s.last.flatMap { limitOperators.contains($0) ? $0 : nil }
                 out += words(s)
             case .sub(let s):
-                out += op != nil ? " from \(words(s))" : " sub \(words(s))"
+                out += op != nil ? " from \(words(s))" : " sub \(words(s)) "
             case .sup(let s):
                 if op != nil { out += " to \(words(s)), of "; op = nil }
-                else if s == "2" { out += " squared" }
-                else if s == "3" { out += " cubed" }
-                else { out += " to the power \(words(s))," }
+                else if s == "2" { out += " squared " }
+                else if s == "3" { out += " cubed " }
+                // f⁻¹ undoes f. It isn't 1/f, so it can't be read as a power.
+                else if s == "−1", let l = out.last, "fghns".contains(l) { out += " inverse " }
+                else { out += " to the power \(words(s)), " }
             }
         }
         return out.split(whereSeparator: { $0 == " " || $0 == "\u{2009}" }).joined(separator: " ")
-            .replacingOccurrences(of: " ,", with: ",")
+            .replacingOccurrences(of: #" ([,.;:)?])"#, with: "$1", options: .regularExpression)
     }
     private static func words(_ s: String) -> String {
         s.reduce(into: "") { $0 += symbolNames[$1].map { " \($0) " } ?? String($1) }

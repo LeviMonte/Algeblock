@@ -146,6 +146,10 @@ final class ScreenDiet: ObservableObject {
         var quick    = 0        // quick replies used
         var apps: [String: Int] = [:]       // `unlocked`, for apps with their own limit
         var appsOver: [String: Int] = [:]   // `overtime`, the same way
+        /// The most ordinary time the whole day can hold, fixed at the first
+        /// unlock. 0 until then. Giving an app its own limit after using up the
+        /// shared one used to hand out a second day's worth.
+        var cap      = 0
 
         init() {}
         init(from decoder: Decoder) throws {
@@ -153,7 +157,7 @@ final class ScreenDiet: ObservableObject {
             func int(_ k: CodingKeys) throws -> Int { try c.decodeIfPresent(Int.self, forKey: k) ?? 0 }
             unlocked = try int(.unlocked); unlocks = try int(.unlocks); earns = try int(.earns)
             kept = try int(.kept); habit = try int(.habit); limit = try int(.limit)
-            overtime = try int(.overtime); quick = try int(.quick)
+            overtime = try int(.overtime); quick = try int(.quick); cap = try int(.cap)
             apps     = try c.decodeIfPresent([String: Int].self, forKey: .apps) ?? [:]
             appsOver = try c.decodeIfPresent([String: Int].self, forKey: .appsOver) ?? [:]
         }
@@ -184,7 +188,11 @@ final class ScreenDiet: ObservableObject {
     @Published private var unclaimed: [String: Int]
     /// Keyed by ScreenTimeManager.id(of:).
     @Published private(set) var appLimits: [String: AppLimit]
-    struct PendingLimit: Codable, Equatable { var limit: AppLimit?; var at: Date }    // nil limit: remove it
+    struct PendingLimit: Codable, Equatable {
+        var limit: AppLimit?          // nil: remove it
+        var at: Date
+        var fromShared: Bool? = nil   // take the minutes out of the main limit when it starts
+    }
     @Published private(set) var pendingLimits: [String: PendingLimit]
     /// The app you're earning time for, or nil for everything that shares the
     /// main limit.
@@ -254,7 +262,10 @@ final class ScreenDiet: ObservableObject {
         let own = appLimits.keys.reduce(0) { $0 + t.apps[$1, default: 0] - t.appsOver[$1, default: 0] }
         return t.unlocked - t.overtime - own
     }
-    func remaining(for app: String?) -> Int { max(0, allowance(for: app) - used(by: app)) }
+    func remaining(for app: String?) -> Int {
+        let t = today, own = allowance(for: app) - used(by: app)
+        return max(0, t.cap > 0 ? min(own, t.cap - (t.unlocked - t.overtime)) : own)
+    }
 
     var allowanceToday: Int { allowance(for: target) }
     var usedToday: Int { used(by: target) }
@@ -306,6 +317,7 @@ final class ScreenDiet: ObservableObject {
         for (app, p) in pendingLimits where p.at <= now() {
             var l = p.limit
             l?.startDay = calendar.startOfDay(for: now())
+            if let l, p.fromShared == true, appLimits[app] == nil, l.minutes < planFromToday.startMinutes { plan = shared(minus: l); store(plan, Keys.plan) }
             appLimits[app] = l
             pendingLimits[app] = nil
             storeLimits()
@@ -358,7 +370,9 @@ final class ScreenDiet: ObservableObject {
         guard seconds > 0 else { return }
         let before = remainingToday, over = max(0, seconds - before), app = target
         if !quick { setUnclaimed(max(0, unclaimedSeconds - seconds)) }
+        let cap = today.cap > 0 ? today.cap : totalAllowance
         mutateToday {
+            $0.cap = cap
             $0.overtime += over; $0.unlocked += seconds; $0.unlocks += 1
             if let app { $0.apps[app, default: 0] += seconds; $0.appsOver[app, default: 0] += over }
             if reason == .habit { $0.habit += 1 }
@@ -376,7 +390,9 @@ final class ScreenDiet: ObservableObject {
 
     /// Time handed back by ending a session early. It goes back on the limit it
     /// came from, and if it was earned it's yours again until midnight.
-    func refund(_ seconds: Int, app: String?, earned: Bool = true) {
+    /// `borrowed` is the part that was a quick reply. It goes back on the limit,
+    /// but it was never earned.
+    func refund(_ seconds: Int, app: String?, borrowed: Int = 0) {
         guard seconds > 0 else { return }
         var given = 0
         mutateToday {
@@ -395,7 +411,8 @@ final class ScreenDiet: ObservableObject {
                 given = back
             }
         }
-        guard earned, given > 0 else { return }
+        given -= borrowed
+        guard given > 0 else { return }
         refresh()
         unclaimed[app ?? "", default: 0] += given
         store(unclaimed, Keys.unclaimed)
@@ -431,11 +448,11 @@ final class ScreenDiet: ObservableObject {
     func setLimit(_ app: String, minutes: Int, goal: Int, isNew: Bool = false, fromShared: Bool = false) -> ChangeResult {
         var limit = AppLimit(minutes: minutes, goal: min(goal, minutes), startDay: calendar.startOfDay(for: now()))
         var ok = isFirstDay || isNew
-        if fromShared, appLimits[app] == nil, minutes < planFromToday.startMinutes {
-            var p = planFromToday
-            p.startMinutes -= minutes
-            p.floorMinutes = max(0, min(p.floorMinutes - limit.goal, p.startMinutes))
-            request(p)
+        // Moving minutes is only free if the goals add up to no more than before.
+        // Otherwise it's a slower way of raising the goal.
+        let moves = fromShared && appLimits[app] == nil && minutes < planFromToday.startMinutes
+        if moves, ok || limit.goal <= planFromToday.floorMinutes {
+            request(shared(minus: limit))
             ok = true
         }
         if let old = appLimits[app] {
@@ -445,12 +462,21 @@ final class ScreenDiet: ObservableObject {
             if minutes == current, limit.goal == min(old.goal, current) { dropPending(app); return .unchanged }
             ok = ok || (minutes <= current && limit.goal <= old.goal)
         }
-        guard ok else { return wait(app, limit) }
+        guard ok else { return wait(app, limit, fromShared: moves) }
         dropPending(app)
         appLimits[app] = limit
+        // Only these two can really add to a day that has already started.
+        if isFirstDay || isNew, today.cap > 0 { let cap = max(today.cap, totalAllowance); mutateToday { $0.cap = cap } }
         if let u = unclaimed[app], u > remaining(for: app) { unclaimed[app] = remaining(for: app); store(unclaimed, Keys.unclaimed) }
         storeLimits()
         return .applied
+    }
+
+    private func shared(minus l: AppLimit) -> DietPlan {
+        var p = planFromToday
+        p.startMinutes -= l.minutes
+        p.floorMinutes = max(0, min(p.floorMinutes - l.goal, p.startMinutes))
+        return p
     }
 
     /// Puts an app back under the main limit.
@@ -475,9 +501,9 @@ final class ScreenDiet: ObservableObject {
         storeLimits()
     }
 
-    private func wait(_ app: String, _ limit: AppLimit?) -> ChangeResult {
-        if let p = pendingLimits[app], p.limit?.minutes == limit?.minutes, p.limit?.goal == limit?.goal { return .waiting }
-        pendingLimits[app] = PendingLimit(limit: limit, at: now().addingTimeInterval(Self.loosenDelay))
+    private func wait(_ app: String, _ limit: AppLimit?, fromShared: Bool = false) -> ChangeResult {
+        if let p = pendingLimits[app], p.limit?.minutes == limit?.minutes, p.limit?.goal == limit?.goal, (p.fromShared ?? false) == fromShared { return .waiting }
+        pendingLimits[app] = PendingLimit(limit: limit, at: now().addingTimeInterval(Self.loosenDelay), fromShared: fromShared)
         storeLimits()
         return .waiting
     }
@@ -537,6 +563,7 @@ final class ScreenDiet: ObservableObject {
         clearPendingPlan()
         store(plan, Keys.plan)
         d.set(calendar.startOfDay(for: now()), forKey: Keys.setupDay)
+        if today.cap > 0 { let cap = max(today.cap, totalAllowance); mutateToday { $0.cap = cap } }
     }
 
     @discardableResult
@@ -554,7 +581,8 @@ final class ScreenDiet: ObservableObject {
         return .applied
     }
 
-    func cancelPending() { clearPendingPlan(); clearPendingCap() }
+    func cancelPendingPlan() { clearPendingPlan() }
+    func cancelPendingCap() { clearPendingCap() }
 
     private func clearPendingPlan() {
         pendingPlan = nil; pendingPlanAt = nil

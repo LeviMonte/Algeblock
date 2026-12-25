@@ -17,10 +17,11 @@ public func runDump(_ out: String, _ only: String?) {
             }
             found.append(mine)
         }
-        // water-fill to exactly 10,000
+        // water-fill to 10,000, plus one of each kind for Learn to show worked out
+        let goal = 10_000 + p.templates.count
         var lo = 0, hi = 2500
-        while lo < hi { let mid = (lo+hi)/2; if found.reduce(0,{ $0+min($1.count,mid) }) >= 10000 { hi = mid } else { lo = mid+1 } }
-        var take = found.map { min($0.count, lo) }; var extra = take.reduce(0,+) - 10000
+        while lo < hi { let mid = (lo+hi)/2; if found.reduce(0,{ $0+min($1.count,mid) }) >= goal { hi = mid } else { lo = mid+1 } }
+        var take = found.map { min($0.count, lo) }; var extra = take.reduce(0,+) - goal
         for i in take.indices where extra > 0 && take[i] == lo { take[i] -= 1; extra -= 1 }
         print("\(p.subject.rawValue) \(p.level.displayName): \(take.reduce(0,+)) from \(p.templates.count) types, cap \(lo) ; small:", zip(p.templates,found).filter{ $0.1.count<60 }.map{ "\($0.0.id)=\($0.1.count)" })
         for (i,t) in p.templates.enumerated() {

@@ -68,7 +68,7 @@ struct IntegralNotationView: View {
             MathText(integrand, size: integrand.count > 26 ? 20 : 25).padding(.leading, 4)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Integral from \(lowerBound) to \(upperBound) of \(integrand)")
+        .accessibilityLabel("Integral from \(MathNotation.spoken(lowerBound)) to \(MathNotation.spoken(upperBound)), of \(MathNotation.spoken(integrand))")
     }
 }
 

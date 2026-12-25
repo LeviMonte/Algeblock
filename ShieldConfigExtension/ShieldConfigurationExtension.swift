@@ -24,7 +24,7 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
 
     override func configuration(shielding application: Application,
                                 in category: ActivityCategory) -> ShieldConfiguration {
-        makeConfig(blockedName: application.localizedDisplayName, id: application.token.map(id(of:)))
+        makeConfig(blockedName: application.localizedDisplayName, id: application.token.map(id(of:)), category: category.token.map(id(of:)))
     }
 
     // MARK: - Web domain blocked
@@ -35,12 +35,12 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
 
     override func configuration(shielding webDomain: WebDomain,
                                 in category: ActivityCategory) -> ShieldConfiguration {
-        makeConfig(blockedName: webDomain.domain, id: webDomain.token.map(id(of:)))
+        makeConfig(blockedName: webDomain.domain, id: webDomain.token.map(id(of:)), category: category.token.map(id(of:)))
     }
 
     // MARK: - Shared builder
 
-    private func makeConfig(blockedName: String?, id: String?) -> ShieldConfiguration {
+    private func makeConfig(blockedName: String?, id: String?, category: String? = nil) -> ShieldConfiguration {
         // Same page, text and highlighter as the app (see Theme.swift).
         let board = UIColor(red: 0.082, green: 0.094, blue: 0.114, alpha: 1)
         let chalk = UIColor(red: 0.945, green: 0.957, blue: 0.961, alpha: 1)
@@ -50,7 +50,7 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
             backgroundColor: board,
             icon: UIImage(systemName: "lock.fill")?.withTintColor(chalk, renderingMode: .alwaysOriginal),
             title: ShieldConfiguration.Label(text: blockedName.map { "\($0) is locked" } ?? "This is locked", color: chalk),
-            subtitle: ShieldConfiguration.Label(text: subtitle(id), color: chalk.withAlphaComponent(0.75)),
+            subtitle: ShieldConfiguration.Label(text: subtitle(id, category), color: chalk.withAlphaComponent(0.75)),
             // The easy tap is the one that keeps it locked.
             primaryButtonLabel: ShieldConfiguration.Label(text: "Not now", color: board),
             primaryButtonBackgroundColor: mark,
@@ -63,9 +63,13 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
     /// ⚠️ Tapping "Solve a problem" cannot launch Algeblock; no extension API
     /// allows it. ShieldActionExtension sends a tappable notification instead.
     /// When notifications are off, say how to get there by hand.
-    private func subtitle(_ id: String?) -> String {
+    private func subtitle(_ id: String?, _ category: String?) -> String {
+        // Studying, gym and so on. Solving can't change anything until it's over.
+        if let busy = UserDefaults(suiteName: "group.com.monte.integate")?.dictionary(forKey: "mg_shieldBusy"),
+           let line = busy["line"] as? String, let from = busy["from"] as? Double, let until = busy["until"] as? Double,
+           (from..<max(from, until)).contains(Date().timeIntervalSince1970) { return line }
         var lines: [String] = []
-        if let note = todaysNote(id) { lines.append(note) }
+        if let note = todaysNote(id, category) { lines.append(note) }
         lines.append(notificationsAuthorized
                      ? "Tap Solve a problem, then the notification that pops up."
                      : "Notifications are off, so open Algeblock from your Home Screen.")
@@ -74,7 +78,7 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
 
     /// Where today stands for this app, written by Algeblock. Ignored if it's from
     /// another day. Bedtime is worked out here, since the note could be hours old.
-    private func todaysNote(_ id: String?) -> String? {
+    private func todaysNote(_ id: String?, _ category: String?) -> String? {
         guard let d = UserDefaults(suiteName: "group.com.monte.integate") else { return nil }
         let c = Calendar.current.dateComponents([.year, .month, .day, .hour], from: Date())
         if let b = d.array(forKey: "mg_shieldBedtime") as? [Int], b.count == 2, b[0] != b[1], let h = c.hour,
@@ -84,7 +88,8 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
         let today = String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
         guard d.string(forKey: "mg_shieldNoteDay") == today,
               let notes = d.dictionary(forKey: "mg_shieldNotes") as? [String: String] else { return nil }
-        return id.flatMap { notes[$0] } ?? notes[""]
+        // An app blocked through its category follows that category's limit.
+        return id.flatMap { notes[$0] } ?? category.flatMap { notes[$0] } ?? notes[""]
     }
 
     /// Must match ScreenTimeManager.id(of:).

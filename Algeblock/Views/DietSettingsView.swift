@@ -61,7 +61,7 @@ struct DietSettingsView: View {
                 if let at = diet.pendingPlanAt, let p = diet.pendingPlan {
                     Section {
                         Text("A looser plan (\(p.startMinutes) min, cutting \(p.weeklyCut)% to \(p.floorMinutes) min) starts \(at.formatted(.relative(presentation: .named))).")
-                        Button("Keep the current plan") { diet.cancelPending(); load() }
+                        Button("Keep the current plan") { diet.cancelPendingPlan(); load() }
                     }
                 }
               }

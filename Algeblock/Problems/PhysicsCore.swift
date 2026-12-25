@@ -10,8 +10,8 @@ private let t_p1_fma: ProblemTemplate = T("p1.fma", "Newton's 2nd Law", "Net for
     return Q("A \(mk) kg sled is pulled forward with \(mk * a + f) N while friction pushes back with \(f) N. Find its acceleration in m/s².", a,
              "How much force is left over once friction takes its share?", ["Net force = \(mk * a + f) − \(f) = \(mk * a) N", "a = F/m = \(mk * a)/\(mk) = \(a) m/s²"]) }
 
-private let t_p1_masscmp: ProblemTemplate = T("p1.masscmp", "Newton's 2nd Law", "Same force, more mass, less acceleration",
-  "Mass measures how hard it is to change motion. With force fixed, acceleration and mass are inversely related.") { g in
+private let t_p1_masscmp: ProblemTemplate = T("p1.masscmp", "Newton's 2nd Law", "More push speeds it up, more mass slows that down",
+  "a = F/m. Whatever multiplies the force multiplies the acceleration, and whatever multiplies the mass divides it.") { g in
     let a = g.i(2, 60), k = g.i(2, 9), a2 = g.i(2, 6); let r = Rat(a * a2, k); guard r.d <= 5 else { return nil }
     return Q("A push gives an empty cart an acceleration of \(a) m/s². The loaded cart has \(k) times the mass, and you push \(a2) times as hard. What's its acceleration in m/s²?", r,
              "What does each change do to a = F/m by itself?", ["Force × \(a2), mass × \(k)", "a = \(a)·\(a2)/\(k) = \(r.s) m/s²"]) }
@@ -36,15 +36,15 @@ private let t_p1_vat: ProblemTemplate = T("p1.vat", "Kinematics", "Acceleration 
 
 private let t_p1_dist: ProblemTemplate = T("p1.dist", "Kinematics", "Distance is average speed times time",
   "With steady acceleration the average speed is halfway between start and end. That's where the ½ in ½at² comes from.") { g in
-    let v = g.i(0, 25), a = 2 * g.i(1, 6), t = g.i(1, 12)
-    return Q("A train passes a sign at \(v) m/s and speeds up steadily at \(a) m/s². How far past the sign is it after \(t) s, in meters?", v * t + a / 2 * t * t,
-             "What's its speed at the end? What's its average speed?", ["End speed: \(v + a * t) m/s; average: \(Rat(2 * v + a * t, 2).s) m/s", "d = average × \(t) = \(v * t + a / 2 * t * t) m"]) }
+    let v = g.i(0, 30), a = g.i(1, 3), t = g.i(2, 24); guard a * t * t % 2 == 0 else { return nil }
+    return Q("A train passes a sign at \(v) m/s and speeds up steadily at \(a) m/s². How far past the sign is it after \(t) s, in meters?", v * t + a * t * t / 2,
+             "What's its speed at the end? What's its average speed?", ["End speed: \(v + a * t) m/s; average: \(Rat(2 * v + a * t, 2).s) m/s", "d = average × \(t) = \(v * t + a * t * t / 2) m"]) }
 
 private let t_p1_stop: ProblemTemplate = T("p1.stop", "Kinematics", "Double the speed, four times the stopping distance",
   "At double the speed you take twice as long to stop and move twice as fast on average. The two effects multiply.") { g in
     let d = g.i(2, 60), k = g.i(2, 6)
     return Q("A bike needs \(d) m to stop from a certain speed. With the same braking, how many meters does it need from \(k) times that speed?", d * k * k,
-             "Going \(k)× faster changes the stopping time AND the average speed. How do those combine?", ["v² = 2ad, so d ∝ v²", "\(d)·\(k)² = \(d * k * k) m"]) }
+             "Going \(k)× faster changes the stopping time and the average speed. How do those combine?", ["v² = 2ad, so d ∝ v²", "\(d)·\(k)² = \(d * k * k) m"]) }
 
 private let t_p1_drop: ProblemTemplate = T("p1.drop", "Kinematics", "Falling distance grows with the square of time",
   "Each second it falls farther than the one before, because it's already moving faster.") { g in
@@ -89,9 +89,19 @@ private let t_p1_graph: ProblemTemplate = T("p1.graph", "Kinematics", "Area unde
     return Q("A velocity–time graph rises in a straight line from 0 to \(v) m/s over \(a) s, stays flat for \(b) s, then falls in a straight line to 0 over \(c) s. How far did the object go, in meters?", sum,
              "What shapes make up the area under this graph?", ["Triangle \(up) + rectangle \(flat) + triangle \(down)", "= \(sum) m"]) }
 
+private let t_p1_power: ProblemTemplate = T("p1.power", "Circuits", "Volts are energy per charge, amps are charge per second",
+  "Multiply them and the charge cancels. What's left is energy per second, which is power.") { g in
+    let v = g.pick([3, 5, 6, 9, 12, 24, 120]), i = g.i(1, 12), t = g.i(2, 60)
+    switch g.i(0, 2) {
+    case 0: return Q("A lamp draws \(i) A from a \(v) V supply. How much energy does it use in \(t) s, in joules?", v * i * t, "How much energy does it use every second?", ["P = IV = \(i)·\(v) = \(v * i) W", "E = \(v * i)·\(t) = \(v * i * t) J"])
+    case 1: return Q("A charger rated at \(v * i) W runs on \(v) V. How much current does it draw, in amps?", i, "What do volts and amps multiply to?", ["P = IV", "I = \(v * i)/\(v) = \(i) A"])
+    default: let r = g.i(1, 30); guard i * i * r <= 2500 else { return nil }
+        return Q("A \(r) Ω heater carries \(i) A. How much power does it turn into heat, in watts?", i * i * r, "What voltage is across it?", ["V = IR = \(i)·\(r) = \(i * r) V", "P = IV = \(i)·\(i * r) = \(i * i * r) W"]) }
+    }
+
 let physicsBasic: [ProblemTemplate] = [
     t_p1_fma, t_p1_masscmp, t_p1_tension2, t_p1_weight, t_p1_vat, t_p1_dist, t_p1_stop, t_p1_drop,
-    t_p1_avgspeed, t_p1_ke, t_p1_mom, t_p1_density, t_p1_ohm, t_p1_graph,
+    t_p1_avgspeed, t_p1_ke, t_p1_mom, t_p1_density, t_p1_ohm, t_p1_power, t_p1_graph,
 ]
 
 private let t_p2_workfric: ProblemTemplate = T("p2.workfric", "Work", "Whatever friction takes is missing from ½mv²",
@@ -104,7 +114,7 @@ private let t_p2_workfric: ProblemTemplate = T("p2.workfric", "Work", "Whatever 
 private let t_p2_workangle: ProblemTemplate = T("p2.workangle", "Work", "Only the part of the force along the motion does work",
   "A force straight sideways to the motion can't speed it up or slow it down. That's why the normal force does no work here.") { g in
     let F = 2 * g.i(2, 50), d = g.i(1, 25), f = g.i(0, 20)
-    return Q("You drag a box \(d) m along a level floor with a \(F) N pull at 60° above horizontal (cos 60° = ½). Friction is \(f) N. Find the NET work done on the box, in joules.", F / 2 * d - f * d,
+    return Q("You drag a box \(d) m along a level floor with a \(F) N pull at 60° above horizontal (cos 60° = ½). Friction is \(f) N. Find the net work done on the box, in joules.", F / 2 * d - f * d,
              "How much of your pull points along the floor?", ["Along the floor: \(F)·½ = \(F / 2) N", "Net: (\(F / 2) − \(f))·\(d) = \(m(F / 2 * d - f * d)) J"]) }
 
 private let t_p2_incline: ProblemTemplate = T("p2.incline", "Work", "Height matters, path doesn't",
@@ -130,8 +140,8 @@ private let t_p2_impulse: ProblemTemplate = T("p2.impulse", "Momentum", "A bounc
   "Direction matters: going from +v to −u is a change of v + u, bigger than just stopping.") { g in
     let mk = g.i(1, 9), v = g.i(2, 40), u = g.i(1, 30), t = g.i(1, 9); guard u < v else { return nil }
     let F = Rat(mk * (v + u), t); guard F.d == 1 else { return nil }
-    return Q("A 0.\(mk) kg ball hits a wall at \(v) m/s and bounces straight back at \(u) m/s. It touches the wall for 0.0\(t) s. Find the average force on the ball, in newtons.", F * Rat(10),
-             "Take toward the wall as positive. What's the velocity after?", ["Δp = 0.\(mk)·(\(v) + \(u)) = \(Rat(mk * (v + u), 10).s) kg·m/s", "F = Δp ÷ 0.0\(t) = \((F * Rat(10)).s) N"]) }
+    return Q("A 0.\(mk) kg ball hits a wall at \(v) m/s and bounces straight back at \(u) m/s. It touches the wall for 0.0\(t) s. Find the size of the average force on the ball, in newtons.", F * Rat(10),
+             "Is the change in velocity v − u or v + u?", ["Δp = 0.\(mk)·(\(v) + \(u)) = \(Rat(mk * (v + u), 10).s) kg·m/s", "F = Δp ÷ 0.0\(t) = \((F * Rat(10)).s) N"]) }
 
 private let t_p2_keloss: ProblemTemplate = T("p2.keloss", "Momentum", "Momentum survives a sticky crash, kinetic energy doesn't",
   "The fraction of energy kept is m₁/(m₁ + m₂), whatever the speed. The rest goes into bending and heating things.") { g in
@@ -194,10 +204,53 @@ private let t_p2_friccoef: ProblemTemplate = T("p2.friccoef", "Newton's 2nd Law"
     return Q("A \(mk) kg box slides onto a rough floor at \(v) m/s. The coefficient of kinetic friction is 0.\(mu). How far does it slide, in meters? (g = 10)", d,
              "Do you actually need the mass?", ["a = μg = \(mu) m/s²", "d = v²/(2a) = \(v * v)/\(2 * mu) = \(d.s) m"]) }
 
+private let t_p2_coulomb: ProblemTemplate = T("p2.coulomb", "Electric Forces", "Electric force: multiply by each charge, divide by distance squared",
+  "It has the same shape as gravity. The push spreads out over a sphere, and a sphere's area grows as r².") { g in
+    let F = 2 * g.i(1, 120), a = g.i(1, 6), b = g.i(1, 6), k = g.i(2, 6), far = g.i(0, 1) == 0; guard a * b > 1 else { return nil }
+    let r = far ? Rat(F * a * b, k * k) : Rat(F * a * b * k * k); guard r.d <= 4, r.n <= 2500, r != Rat(F) else { return nil }
+    func times(_ n: Int) -> String { n == 1 ? "stays the same" : "is multiplied by \(n)" }
+    return Q("Two small charged balls push on each other with \(F) mN. The first ball's charge \(times(a)), the second's \(times(b)), and the distance between them is \(far ? "multiplied" : "divided") by \(k). What is the force now, in mN?", r,
+             "What does each change do to kq₁q₂/r² on its own?", ["Charges: ×\(a * b)", "Distance: \(far ? "÷" : "×")\(k)² = \(far ? "÷" : "×")\(k * k)", "F = \(r.s) mN"]) }
+
+private let t_p2_qe: ProblemTemplate = T("p2.qe", "Electric Fields", "A field is force per charge",
+  "The field is there whether or not anything feels it. Put a charge in and F = qE. Then it's an ordinary Newton's second law problem.") { g in
+    let q = g.i(1, 12), E = 100 * g.i(1, 30), mg = g.i(1, 30), t = g.i(1, 9), up = g.i(0, 1) == 0
+    // q in μC, m in grams: F = qE·10⁻⁶ N, a = qE·10⁻³/m
+    let a = Rat(q * E, 1000 * mg)
+    if up { guard a.d <= 4 else { return nil }
+        return Q("A \(mg) g bead with a charge of \(q) μC is let go in a uniform electric field of \(E) N/C. Ignore gravity. What is its acceleration, in m/s²?", a, "What force does the field put on it?", ["F = qE = \(q * E) × 10⁻⁶ N", "a = F/m = \(Rat(q * E, 1000).s)/\(mg) = \(a.s) m/s²"]) }
+    let v = a * Rat(t); guard v.d <= 3, a.d <= 4 else { return nil }
+    return Q("A \(mg) g bead with a charge of \(q) μC starts from rest in a uniform electric field of \(E) N/C. Ignore gravity. How fast is it moving after \(t) s, in m/s?", v, "What force does the field put on it?", ["a = qE/m = \(Rat(q * E, 1000).s)/\(mg) = \(a.s) m/s²", "v = at = \(v.s) m/s"]) }
+
+private let t_p2_qvb: ProblemTemplate = T("p2.qvb", "Magnetism", "The magnetic force always points sideways, so all it can do is turn things",
+  "Nothing pushes along the path, so the speed can't change. The sideways push qvB is exactly what bends the path into a circle: qvB = mv²/r.") { g in
+    if g.i(0, 1) == 0 {
+        let r = g.i(1, 60), a = g.i(1, 6), b = g.i(1, 6), c = g.i(1, 4); let v = Rat(r * a, b * c); guard v.d <= 4, a > 1 || b > 1 || c > 1, v != Rat(r) else { return nil }
+        func times(_ n: Int, _ s: String) -> String { n == 1 ? "the same \(s)" : "\(n) times the \(s)" }
+        return Q("A particle circles in a uniform magnetic field with radius \(r) cm. A second particle with the same mass has \(times(a, "speed")) and \(times(b, "charge")), in a field \(c == 1 ? "just as strong" : "\(c) times as strong"). What is the radius of its circle, in cm?", v,
+                 "The magnetic force is what makes it turn. What does that say about r?", ["qvB = mv²/r, so r = mv/(qB)", "r = \(r)·\(a)/(\(b)·\(c)) = \(v.s) cm"]) }
+    let v0 = g.i(2, 90), t = g.i(2, 30)
+    return Q("A charged particle enters a uniform magnetic field at \(v0) m/s, at a right angle to the field. No other force acts on it. How fast is it moving \(t) s later, in m/s?", v0,
+             "How much work does the magnetic force do?", ["The force is always sideways, so it does no work", "Speed stays \(v0) m/s. Only the direction changes."]) }
+
+private let t_p2_mixres: ProblemTemplate = T("p2.mixres", "Circuits", "Shrink the circuit one step at a time",
+  "Any group of resistors can be swapped for a single one that draws the same current. Start with the pair deepest inside.") { g in
+    let a = g.i(1, 12), b = g.i(1, 30), c = g.i(1, 30), i = g.i(1, 6); let p = Rat(b * c, b + c); guard p.d == 1 else { return nil }
+    let V = i * (a + p.n), w = g.i(0, 1) == 0; let ib = Rat(i * c, b + c); guard ib.d <= 4 else { return nil }
+    return Q("A \(V) V battery is in series with a \(a) Ω resistor, followed by a \(b) Ω and a \(c) Ω resistor in parallel with each other. Find the current through the \(w ? "\(a) Ω resistor that's in series" : "\(b) Ω resistor in the parallel pair"), in amps.", w ? Rat(i) : ib,
+             "What single resistor could replace the parallel pair?", ["Parallel pair: \(b)·\(c)/(\(b) + \(c)) = \(p.s) Ω", "Total: \(a) + \(p.s) = \(a + p.n) Ω", "I = \(V)/\(a + p.n) = \(i) A"] + (w ? [] : ["Pair's voltage: \(i)·\(p.s) = \(i * p.n) V", "\(i * p.n)/\(b) = \(ib.s) A"])) }
+
+private let t_p2_qcap: ProblemTemplate = T("p2.qcap", "Circuits", "Capacitors in parallel add up; in series they get in each other's way",
+  "Side by side, each one stores its own charge at the full voltage. In a row, they all hold the same charge and have to split the voltage.") { g in
+    let a = g.i(1, 30), b = g.i(1, 30), v = g.i(2, 24), ser = g.i(0, 1) == 0
+    let c = ser ? Rat(a * b, a + b) : Rat(a + b), q = c * Rat(v); guard c.d == 1, q.n <= 2500 else { return nil }
+    return Q("A \(a) μF and a \(b) μF capacitor are connected in \(ser ? "series" : "parallel") across a \(v) V battery. How much charge does the battery move, in μC?", q,
+             "Which do the two share here, the charge or the voltage?", [ser ? "C = \(a)·\(b)/(\(a) + \(b)) = \(c.s) μF" : "C = \(a) + \(b) = \(c.s) μF", "Q = CV = \(c.s)·\(v) = \(q.s) μC"]) }
+
 let physicsIntermediate: [ProblemTemplate] = [
     t_p2_workfric, t_p2_workangle, t_p2_incline, t_p2_power, t_p2_explode, t_p2_impulse, t_p2_keloss,
     t_p2_circ, t_p2_liftscale, t_p2_hlaunch, t_p2_spring, t_p2_parallel, t_p2_gscale, t_p2_buoy,
-    t_p2_standing, t_p2_friccoef,
+    t_p2_standing, t_p2_friccoef, t_p2_coulomb, t_p2_qe, t_p2_qvb, t_p2_mixres, t_p2_qcap,
 ]
 
 private let t_p3_vint: ProblemTemplate = T("p3.vint", "Kinematics (Integral)", "Displacement is the integral of velocity",
@@ -210,7 +263,7 @@ private let t_p3_total: ProblemTemplate = T("p3.total", "Kinematics (Integral)",
   "Integrate |v|. Find when v = 0, because that's where the object turns around, and treat each leg separately.") { g in
     let k = g.i(1, 6), r = g.i(1, 6), t = g.i(2, 12); guard t > r else { return nil }
     let d = k * r * r + k * (t - r) * (t - r)
-    return Q("A particle moves along a line with v(t) = \(poly([2 * k, -2 * k * r], "t")) m/s. Find the total DISTANCE it travels from t = 0 to t = \(t) s, in meters.", d,
+    return Q("A particle moves along a line with v(t) = \(poly([2 * k, -2 * k * r], "t")) m/s. Find the total distance it travels from t = 0 to t = \(t) s, in meters.", d,
              "Does it ever turn around? When?", ["v = 0 at t = \(r) s: it reverses", "First leg: \(k * r * r) m backward; second: \(k * (t - r) * (t - r)) m forward", "Total \(d) m"]) }
 
 private let t_p3_aint: ProblemTemplate = T("p3.aint", "Kinematics (Integral)", "Integrate acceleration, then add where you started",
@@ -246,7 +299,7 @@ private let t_p3_incfric: ProblemTemplate = T("p3.incfric", "Newton's 2nd Law", 
   "Along the slope, gravity's pull is mg sinθ and friction's limit is μmg cosθ. Mass cancels everywhere.") { g in
     let (s, c, h) = g.pick([(3, 4, 5), (4, 3, 5)]), mu = Rat(g.i(1, 6), g.pick([4, 8, 2, 3])), mk = g.i(1, 40), up = g.i(0, 1) == 1
     let base = Rat(10 * s, h), fr = mu * Rat(10 * c, h); let a = up ? base + fr : base - fr; guard a.n > 0, a.d <= 4, mu.n < mu.d * 2 else { return nil }
-    return Q("A \(mk) kg block slides \(up ? "UP (after a quick shove)" : "DOWN") a ramp with sinθ = \(s)/\(h) and cosθ = \(c)/\(h). The coefficient of kinetic friction is \(mu.s). Find the size of its acceleration in m/s². (g = 10)", a,
+    return Q("A \(mk) kg block slides \(up ? "up (after a quick shove)" : "down") a ramp with sinθ = \(s)/\(h) and cosθ = \(c)/\(h). The coefficient of kinetic friction is \(mu.s). Find the size of its acceleration in m/s². (g = 10)", a,
              "Friction opposes the sliding. Is it helping gravity or fighting it here?", ["g sinθ = \(base.s), μg cosθ = \(fr.s)", "Sliding \(up ? "up: both point down the slope, so they add" : "down: friction points up the slope, so subtract")", "a = \(a.s) m/s²"]) }
 
 private let t_p3_bank: ProblemTemplate = T("p3.bank", "Circular Motion", "On a banked curve the road itself can turn you",
@@ -264,8 +317,8 @@ private let t_p3_pendT: ProblemTemplate = T("p3.pendT", "Circular Motion", "At t
 
 private let t_p3_elastic: ProblemTemplate = T("p3.elastic", "Momentum", "In an elastic collision, relative speed just reverses",
   "Combining momentum and energy gives v₁ − v₂ = −(v₁′ − v₂′). That turns a quadratic problem into two linear equations.") { g in
-    let a = g.i(1, 12), b = g.i(1, 12), v = g.i(2, 60), first = g.i(0, 1) == 0
-    let r = first ? Rat((a - b) * v, a + b) : Rat(2 * a * v, a + b); guard a != b, r.d == 1 else { return nil }
+    let a = g.i(1, 12), b = g.i(1, 12), v = g.i(2, 20), first = g.i(0, 1) == 0
+    let r = first ? Rat((a - b) * v, a + b) : Rat(2 * a * v, a + b); guard a != b, r.d <= 4 else { return nil }
     return Q("A \(a) kg puck at +\(v) m/s hits a \(b) kg puck at rest head-on, and the collision is perfectly elastic. Find the \(first ? "\(a) kg" : "\(b) kg") puck's velocity afterward in m/s\(first ? ", with sign" : "").", r,
              "How does the speed at which they separate compare with the speed at which they came together?", ["Momentum: \(a)·\(v) = \(a)v₁ + \(b)v₂", "Elastic: v₂ − v₁ = \(v)", "\(first ? "v₁" : "v₂") = \(r.s) m/s"]) }
 
@@ -273,7 +326,7 @@ private let t_p3_balance: ProblemTemplate = T("p3.balance", "Torque", "Put the p
   "Torque can be taken about any point. Choosing the location of a force you don't care about removes it from the equation.") { g in
     let L = g.i(2, 12), M = 2 * g.i(1, 30), p = g.i(1, 60), x = g.i(1, 11); guard x < L else { return nil }
     let f = Rat(M * 10 * L, 2 * L) + Rat(p * 10 * x, L); guard f.d == 1 else { return nil }
-    return Q("A uniform \(M) kg plank \(L) m long rests on supports at its two ends. A \(p) kg person stands \(x) m from the left end. Find the upward force from the RIGHT support in newtons. (g = 10)", f,
+    return Q("A uniform \(M) kg plank \(L) m long rests on supports at its two ends. A \(p) kg person stands \(x) m from the left end. Find the upward force from the right support in newtons. (g = 10)", f,
              "Where should you put the pivot so the left support's force drops out?", ["About the left end: F·\(L) = \(M * 10)·\(Rat(L, 2).s) + \(p * 10)·\(x)", "F = \(f.s) N"]) }
 
 private let t_p3_shm: ProblemTemplate = T("p3.shm", "Oscillations", "Maximum speed is amplitude times angular frequency",
@@ -285,7 +338,7 @@ private let t_p3_shm: ProblemTemplate = T("p3.shm", "Oscillations", "Maximum spe
 private let t_p3_shmpart: ProblemTemplate = T("p3.shmpart", "Oscillations", "Energy tracks position squared",
   "Potential energy is (x/A)² of the total. Halfway out, only a quarter is stored and the block still has most of its speed.") { g in
     let a = g.i(1, 11), b = g.i(2, 12), E = g.i(1, 90); guard a < b else { return nil }; let r = Rat(E) * (Rat(1) - Rat(a * a, b * b)); guard r.d <= 12 else { return nil }
-    return Q("A block oscillating on a spring has total energy \(E) J and amplitude \(b) cm. How much KINETIC energy does it have \(a) cm from the center, in joules?", r,
+    return Q("A block oscillating on a spring has total energy \(E) J and amplitude \(b) cm. How much kinetic energy does it have \(a) cm from the center, in joules?", r,
              "What fraction of the energy is stored in the spring there?", ["U/E = (\(a)/\(b))² = \(Rat(a * a, b * b).s)", "K = \(E)(1 − \(Rat(a * a, b * b).s)) = \(r.s) J"]) }
 
 private let t_p3_atwoodinc: ProblemTemplate = T("p3.atwoodinc", "Newton's 2nd Law", "Treat the connected blocks as one object",
@@ -347,7 +400,9 @@ private let t_p3_reverse: ProblemTemplate = T("p3.reverse", "Reasoning", "Run th
     return Q("A stone is thrown straight up from a cliff \(h) m above the water and splashes down \(t) s later. How fast was it thrown, in m/s? (g = 10)", v,
              "Treat the whole flight as one motion. What's its final height, measured from the cliff top?", ["−\(h) = v(\(t)) − 5(\(t)²)", "v = (\(5 * t * t) − \(h))/\(t) = \(v.s) m/s"]) }
 
+/// The second line is the way into E&M: one idea each, before Expert mixes them.
 let physicsAdvanced: [ProblemTemplate] = [
+    t_p4_linecharge, t_p4_shell, t_p4_pcharge, t_p4_rctau, t_p4_rltau, t_p4_wirepair, t_p4_indenergy,
     t_p3_vint, t_p3_total, t_p3_aint, t_p3_xint, t_p3_vmax, t_p3_projpeak, t_p3_incfric, t_p3_bank,
     t_p3_pendT, t_p3_elastic, t_p3_balance, t_p3_shm, t_p3_shmpart, t_p3_atwoodinc, t_p3_atwood,
     t_p3_springfric, t_p3_powert, t_p3_scale, t_p3_fbdtrap, t_p3_cmmove, t_p3_reverse,

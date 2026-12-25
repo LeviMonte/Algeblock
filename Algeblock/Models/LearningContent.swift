@@ -65,10 +65,16 @@ struct LearningTopic: Identifiable {
         all.first { $0.subject == p.subject && $0.level == p.level && $0.technique == p.technique }
     }
 
-    /// Links to particular videos kept dying, or were about something else.
+    /// Links to particular videos kept dying, or were about something else, so this
+    /// searches instead. nil when the topic isn't something anyone has a video of.
     var videoSearch: URL? {
+        let words = ["Reasoning": "", "Applications": subject == .integrals ? "average value of a function" : "position velocity acceleration calculus",
+                     "Symmetry": "even and odd functions integrals", "Theorems": "mean value theorem", "Rates": "rate word problems",
+                     "Function": "functions SAT math", "Functions": "inverse and composite functions", "Systems": "systems of equations",
+                     "Integral Properties": "definite integral properties", "Energy": "energy", "Inequalities": "arithmetic geometric mean inequality"]
+        guard let topic = words[technique] ?? Optional(technique), !topic.isEmpty else { return nil }
         var c = URLComponents(string: "https://www.khanacademy.org/search")
-        c?.queryItems = [URLQueryItem(name: "page_search_query", value: subject == .physics ? "\(name) physics" : name)]
+        c?.queryItems = [URLQueryItem(name: "page_search_query", value: subject == .physics ? "\(topic) physics" : topic)]
         return c?.url
     }
 
@@ -272,7 +278,7 @@ extension LearningTopic {
             ],
             commonMistakes: [
                 "Forgetting to divide by k: ∫e^(2x)dx is e^(2x)/2, NOT e^(2x).",
-                "Writing e^(x+1) instead of eˣ·e¹. Remember e^(2x) at x=0 is e⁰ = 1, not 0."
+                "Saying e⁰ is 0. It's 1, so the lower limit usually leaves something to subtract."
             ]
         ),
 
@@ -635,7 +641,7 @@ extension LearningTopic {
             formula: "d/dx[sinx] = cosx\nd/dx[cosx] = −sinx\nd/dx[tanx] = sec²x\nd/dx[secx] = secx·tanx",
             keyInsight: "The derivatives of sin and cos cycle with period 4: differentiate 4 times and you're back where you started.",
             whyItWorks: """
-            Using the limit definition: d/dx[sinx] = lim[(sin(x+h)−sinx)/h]. Applying the angle addition formula and two known limits (lim[sinh/h]=1 and lim[(cosh−1)/h]=0 as h→0) gives exactly cosx. For cosx, the same process gives −sinx. The minus sign on −sinx is what trips most people up: it only appears when differentiating cosine, not sine. The chain rule handles sin(kx): d/dx[sin(kx)] = k·cos(kx).
+            Using the limit definition: d/dx[sinx] = lim[(sin(x+h)−sinx)/h]. Applying the angle addition formula and two known limits (sin(h)/h → 1 and (cos(h) − 1)/h → 0 as h → 0) gives exactly cosx. For cosx, the same process gives −sinx. The minus sign on −sinx is what trips most people up: it only appears when differentiating cosine, not sine. The chain rule handles sin(kx): d/dx[sin(kx)] = k·cos(kx).
             """,
             whenToUse: "Any expression involving sin, cos, tan, sec, csc, cot. Always pair with the chain rule if the argument isn't just x.",
             workedExample: """
@@ -1193,7 +1199,7 @@ extension LearningTopic {
             ],
             commonMistakes: [
                 "f(2x) ≠ 2·f(x). You must substitute 2x everywhere x appears, then simplify.",
-                "f(a+b) ≠ f(a)+f(b) in general. Only linear functions satisfy this."
+                "f(a+b) ≠ f(a)+f(b) in general. It works for f(x) = mx, but even f(x) = mx + b breaks it."
             ]
         ),
 
@@ -1380,7 +1386,7 @@ extension LearningTopic {
             icon: "💥",
             level: .intermediate, technique: "Momentum", color: .orange, subject: .physics,
             formula: "p = mv\nJ = FΔt = Δp\nConservation: m₁v₁ + m₂v₂ = m₁v₁' + m₂v₂'",
-            keyInsight: "Momentum is always conserved in collisions, even when kinetic energy is not.",
+            keyInsight: "When nothing outside pushes hard, total momentum stays the same in a collision, even if kinetic energy doesn't.",
             whyItWorks: """
             Momentum (p = mv) measures the 'quantity of motion.' Newton's Second Law can be rewritten as F = Δp/Δt: force is the rate of change of momentum. Impulse (J = FΔt) is the change in momentum; it equals the area under a force-time graph. In a closed system (no external forces), total momentum is conserved: the sum before equals the sum after a collision. In elastic collisions, KE is also conserved; in perfectly inelastic collisions, objects stick together and KE is lost.
             """,
@@ -1472,24 +1478,20 @@ extension LearningTopic {
         ),
 
         LearningTopic(
-            name: "E&M: Circuits (AP C)",
-            subtitle: "Capacitors, inductors, RC/RL circuits",
+            name: "Induction",
+            subtitle: "Changing flux makes a voltage",
             icon: "⚛️",
             level: .expert, technique: "Faraday's Law", color: .cyan, subject: .physics,
-            formula: "Q = CV,  U_C = ½CV²\nEMF = |dΦ/dt|,  Φ = B·A\nU_L = ½LI²\nτ_RC = RC,  τ_RL = L/R",
+            formula: "Φ = B·A·cosθ\nEMF = −dΦ/dt\nmoving rod: EMF = BLv\nU = ½LI²",
             keyInsight: "Faraday's Law says changing magnetic flux creates EMF: this is the principle behind every generator and transformer.",
             whyItWorks: """
-            Faraday's Law (EMF = −dΦ/dt) connects magnetism and electricity: a changing magnetic flux Φ = B·A·cosθ through a loop creates an electromotive force (voltage). The negative sign (Lenz's Law) means the induced current opposes the change that created it. For circuits: capacitors store energy in electric fields (U = ½CV²), inductors store energy in magnetic fields (U = ½LI²). RC circuits charge/discharge exponentially with time constant τ = RC; RL circuits with τ = L/R. These time constants describe how 'fast' the circuit responds.
+            Faraday's Law (EMF = −dΦ/dt) connects magnetism and electricity: a changing magnetic flux Φ = B·A·cosθ through a loop creates an electromotive force (voltage). The negative sign (Lenz's Law) means the induced current opposes the change that created it. That's also why it takes work to push a magnet into a coil. The energy the current delivers has to come from whatever is changing the flux.
             """,
-            whenToUse: "AP Physics C E&M problems involving changing flux, induced EMF, capacitors storing charge, or inductors in circuits.",
+            whenToUse: "A loop, a coil or a sliding rod where the field, the area or the angle is changing.",
             workedExample: """
             Φ(t) = 3t² Wb
             EMF = |dΦ/dt| = 6t V
             At t=5 s: EMF = 30 V
-
-            C=4F, V=3V:
-            Q = CV = 12 C
-            U = ½·4·9 = 18 J
             """,
             extraExamples: [
                 ("Φ(t) = 5t + 2, find EMF", """
@@ -1501,7 +1503,7 @@ extension LearningTopic {
             ],
             commonMistakes: [
                 "Setting EMF equal to Φ. It's the rate of change, dΦ/dt. Steady flux makes no EMF at all.",
-                "Forgetting the absolute value: EMF is always a positive magnitude; the negative sign (Lenz) tells you direction."
+                "Pointing the current so it helps the change. It always pushes back against whatever is changing the flux."
             ]
         ),
     ]

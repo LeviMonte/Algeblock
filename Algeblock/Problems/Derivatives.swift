@@ -103,7 +103,7 @@ private let t_d2_motion: ProblemTemplate = T("d2.motion", "Applications", "Veloc
   "The object turns around when velocity passes through zero, not when position does.") { g in
     let p = g.i(1, 6), q = g.i(2, 12), k = g.i(1, 4), c = g.i(0, 20); guard q > p, (p + q) % 2 == 0 || k % 2 == 0 else { return nil }
     let cs = [2 * k, -3 * k * (p + q), 6 * k * p * q, c]
-    return Q("A particle's position is s(t) = \(poly(cs, "t")) meters. It reverses direction twice. At what time does it reverse for the SECOND time?", q, "What is the velocity at the instant it turns around?", ["v = \(poly(polyDeriv(cs), "t")) = \(6 * k)(t − \(p))(t − \(q))", "v changes sign at t = \(p) and t = \(q)", "Second: t = \(q)"]) }
+    return Q("A particle's position is s(t) = \(poly(cs, "t")) meters. It reverses direction twice. At what time does it reverse for the second time?", q, "What is the velocity at the instant it turns around?", ["v = \(poly(polyDeriv(cs), "t")) = \(6 * k)(t − \(p))(t − \(q))", "v changes sign at t = \(p) and t = \(q)", "Second: t = \(q)"]) }
 
 let derivativesIntermediate: [ProblemTemplate] = [
     t_d2_chain, t_d2_chainq, t_d2_chainroot, t_d2_product, t_d2_prodtable, t_d2_quot, t_d2_quottable,
@@ -265,9 +265,10 @@ private let t_d4_lagrange: ProblemTemplate = T("d4.lagrange", "Lagrange Multipli
 
 private let t_d4_saddle: ProblemTemplate = T("d4.saddle", "Partial Derivatives", "Use D = f_xx·f_yy − f_xy² to classify",
   "D > 0 means the surface bends the same way in every direction. D < 0 means up one way and down another: a saddle.") { g in
-    // Pick the kind first, so guessing "saddle" isn't a strategy.
-    let want = g.i(0, 2), a = g.nz(5), b = g.nz(9), c = g.nz(5), p = g.i(-3, 3), q = g.i(-3, 3); let D0 = 4 * a * c - b * b
-    guard D0 != 0, (D0 < 0 ? 0 : a > 0 ? 1 : 2) == want else { return nil }
+    // Pick the kind first and keep drawing until it fits, so each comes up a third
+    // of the time and guessing "saddle" isn't a strategy.
+    let want = g.i(0, 2), p = g.i(-3, 3), q = g.i(-3, 3); var a = 0, b = 0, c = 0, D0 = 0
+    repeat { a = g.nz(5); b = g.nz(9); c = g.nz(5); D0 = 4 * a * c - b * b } while D0 == 0 || (D0 < 0 ? 0 : a > 0 ? 1 : 2) != want
     let all = ["Saddle point", "Local minimum", "Local maximum"], r = all[want]
     let f = terms([(a, "x²"), (b, "xy"), (c, "y²"), (-(2 * a * p + b * q), "x"), (-(b * p + 2 * c * q), "y")])
     return C("f(x, y) = \(f) has a critical point at (\(m(p)), \(m(q))). What kind is it?", [r] + all.filter { $0 != r } + ["Not a critical point"], "If you only checked along the x and y directions, what could you miss?", ["f_xx = \(m(2 * a)), f_yy = \(m(2 * c)), f_xy = \(m(b))", "D = \(m(4 * a * c)) − \(b * b) = \(m(D0))", r]) }

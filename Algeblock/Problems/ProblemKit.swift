@@ -126,6 +126,9 @@ func terms(_ ts: [(Int, String)]) -> String {
     return out.isEmpty ? "0" : out
 }
 
+/// "−54 + 18 − 6 + 2", written out so each piece can be checked.
+func sum(_ xs: [Int]) -> String { xs.dropFirst().reduce(m(xs[0])) { $0 + tail($1) } }
+
 /// Polynomial from coefficients, highest power first.
 func poly(_ cs: [Int], _ v: String = "x") -> String {
     terms(cs.enumerated().map { ($0.element, pw(v, cs.count - 1 - $0.offset)) })

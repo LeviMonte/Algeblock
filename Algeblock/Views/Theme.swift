@@ -70,6 +70,7 @@ struct TimeSwipe: View {
     let text: String
     var trailing = ""
     var height: CGFloat = 84
+    @ScaledMetric(relativeTo: .largeTitle) private var grow: CGFloat = 1
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -79,7 +80,7 @@ struct TimeSwipe: View {
             // The same words again in dark, showing only where the highlighter is.
             label(Ink.onMark).mask(alignment: .leading) { Swipe(value: value) }
         }
-        .frame(height: height)
+        .frame(height: height * max(1, min(grow, 1.6)))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([text, trailing].filter { !$0.isEmpty }.joined(separator: " "))
     }
@@ -104,7 +105,8 @@ struct MinutesSwipe: View {
     var range = 5...240
     /// The full width. The buttons go past it for the few who need more.
     private let scale = 120.0
-    @ScaledMetric(relativeTo: .largeTitle) private var height: CGFloat = 66
+    private let height: CGFloat = 66
+    @ScaledMetric(relativeTo: .largeTitle) private var grow: CGFloat = 1
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -117,11 +119,13 @@ struct MinutesSwipe: View {
                 TimeSwipe(value: Double(minutes) / scale, text: "\(minutes) min", trailing: "a day", height: height)
                     .contentShape(.rect)
                     .gesture(DragGesture(minimumDistance: 8).onChanged { v in
+                        // Scrolling past it shouldn't change it.
+                        guard abs(v.translation.width) > abs(v.translation.height) else { return }
                         let raw = Double(v.location.x / max(geo.size.width, 1)) * scale
                         set(Int((raw / 5).rounded()) * 5)
                     })
             }
-            .frame(height: height)
+            .frame(height: height * max(1, min(grow, 1.6)))
         }
         .sensoryFeedback(.selection, trigger: minutes)
         .accessibilityElement(children: .ignore)

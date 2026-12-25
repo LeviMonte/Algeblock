@@ -31,6 +31,17 @@ struct KindRecord: Codable, Equatable {
     var firstTries = 0
 
     var isMastered: Bool { box >= 3 }
+
+    init(served: Int = 0) { self.served = served }
+    /// Field by field, so a later version can add one without wiping what you've learned.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        served = try c.decodeIfPresent(Int.self, forKey: .served) ?? 0
+        box = try c.decodeIfPresent(Int.self, forKey: .box) ?? 0
+        dueAt = try c.decodeIfPresent(Int.self, forKey: .dueAt) ?? 0
+        attempts = try c.decodeIfPresent(Int.self, forKey: .attempts) ?? 0
+        firstTries = try c.decodeIfPresent(Int.self, forKey: .firstTries) ?? 0
+    }
 }
 
 struct SchedulerState: Codable, Equatable {
@@ -40,6 +51,15 @@ struct SchedulerState: Codable, Equatable {
     /// Last few kinds served per pool, newest last.
     var recent: [String: [String]] = [:]
     var kinds: [String: KindRecord] = [:]
+
+    init(salt: UInt64) { self.salt = salt }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        salt = try c.decode(UInt64.self, forKey: .salt)
+        ticks = try c.decodeIfPresent([String: Int].self, forKey: .ticks) ?? [:]
+        recent = try c.decodeIfPresent([String: [String]].self, forKey: .recent) ?? [:]
+        kinds = try c.decodeIfPresent([String: KindRecord].self, forKey: .kinds) ?? [:]
+    }
 }
 
 // MARK: - Scheduler

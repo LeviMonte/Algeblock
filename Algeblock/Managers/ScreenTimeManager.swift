@@ -76,6 +76,9 @@ class ScreenTimeManager: ObservableObject {
     @Published private(set) var session: UnlockSession?
     var isUnlocked: Bool { session != nil }
 
+    /// A study round is on, so nothing can be unlocked. Set by `follow`.
+    private(set) var isStudying = false
+
     /// True only for the remainder of the app session that follows tapping
     /// "Open Algeblock →" on a shield. Must NOT leak into later, unrelated
     /// app opens — see checkPendingUnlockSignal().
@@ -119,6 +122,7 @@ class ScreenTimeManager: ObservableObject {
         static let shieldBedtime     = "mg_shieldBedtime"
         static let shieldNoteDay     = "mg_shieldNoteDay"
         static let walkAways         = "mg_walkAways"
+        static let shieldBusy        = "mg_shieldBusy"          // read by ShieldConfigurationExtension
         static let known             = "mg_knownTokens"
         static let blockedSince      = "mg_blockedSince"
         static let alwaysOpen        = "mg_alwaysOpen"
@@ -271,6 +275,14 @@ class ScreenTimeManager: ObservableObject {
 
         guard let data = try? JSONEncoder().encode(proposed) else { return .unchanged }
 
+        // Anything added in the same visit starts now. It used to wait a day
+        // along with the removal.
+        var both = activitySelection
+        both.applicationTokens.formUnion(proposed.applicationTokens)
+        both.categoryTokens.formUnion(proposed.categoryTokens)
+        both.webDomainTokens.formUnion(proposed.webDomainTokens)
+        if Self.items(both) != Self.items(activitySelection) { activitySelection = both }
+
         // Re-requesting the exact same removal must NOT restart the clock —
         // otherwise reopening the picker repeatedly would reset progress, and
         // re-requesting a *different* removal shouldn't inherit elapsed time.
@@ -351,6 +363,11 @@ class ScreenTimeManager: ObservableObject {
     /// Whichever is later: the phone's clock or the one we trust. Winding the
     /// clock back can't stretch an unlock.
     private var clockNow: Date { max(Date(), AppClock.shared.now) }
+
+    /// The phone's clock has been moved. Nothing can be unlocked until it's put
+    /// right: an unlock that starts at a made-up time ends at one too, so "15
+    /// minutes" with the date set to tomorrow used to last until tomorrow.
+    var clockIsOff: Bool { abs(Date().timeIntervalSince(AppClock.shared.now)) > TrustedClock.tolerance }
 
     func enforce() {
         let limitReached = sharedDefaults?.bool(forKey: Keys.activeUseExpiredFlag) ?? false
@@ -436,9 +453,15 @@ class ScreenTimeManager: ObservableObject {
         for i in blockedItems { since[i.id] = old.map { $0[i.id] ?? now } ?? .distantPast }
         d.set(since, forKey: Keys.blockedSince)
     }
+    /// ⚠️ An app can be blocked through its category and then added by name. That
+    /// isn't new, and iOS won't say which category an app is in. So nothing counts
+    /// as new while a category from an earlier day is blocked.
     func isNewlyBlocked(_ id: String) -> Bool {
-        (UserDefaults.standard.dictionary(forKey: Keys.blockedSince) as? [String: Date])?[id]
-            .map { AppClock.shared.calendar.isDate($0, inSameDayAs: AppClock.shared.now) } ?? false
+        guard let since = UserDefaults.standard.dictionary(forKey: Keys.blockedSince) as? [String: Date] else { return false }
+        func fromToday(_ id: String) -> Bool {
+            since[id].map { AppClock.shared.calendar.isDate($0, inSameDayAs: AppClock.shared.now) } ?? false
+        }
+        return fromToday(id) && activitySelection.categoryTokens.allSatisfy { fromToday(Self.id(of: $0)) }
     }
 
     enum Item: Identifiable {
@@ -483,8 +506,8 @@ class ScreenTimeManager: ObservableObject {
     var activeSecondsRemaining: Int {
         guard let s = session else { return 0 }
         switch s.mode {
-        case .wallClock: return max(0, Int(s.deadline.timeIntervalSinceNow.rounded(.up)))
-        case .activeUse: return LockRules.budgetLeft(s, now: Date())
+        case .wallClock: return max(0, min(Int(s.deadline.timeIntervalSince(clockNow).rounded(.up)), Int(s.deadline.timeIntervalSince(s.armedAt).rounded(.up))))
+        case .activeUse: return LockRules.budgetLeft(s, now: clockNow)
         }
     }
 
@@ -492,6 +515,7 @@ class ScreenTimeManager: ObservableObject {
     /// has been used, so adding time would mean guessing.
     /// Nor can one that's open for something else.
     func canAddTime(for app: String?) -> Bool {
+        guard !isStudying, !clockIsOff else { return false }
         guard let s = session else { return true }
         return s.mode == .wallClock && s.modeID == nil && s.app == app
     }
@@ -521,6 +545,7 @@ class ScreenTimeManager: ObservableObject {
         next.only = app.map { [$0] }
         next.stillLocked = stillLocked
         next.isQuick = quick && (session?.isQuick ?? true)
+        next.quickSeconds = min(remaining, session?.quickSeconds ?? 0) + (quick ? applied : 0)
         if mode == .activeUse {
             let net = now.addingTimeInterval(Self.activeUseSafetyNetHours * 3600)
             next.deadline = min(net, hardStop ?? net)
@@ -535,10 +560,76 @@ class ScreenTimeManager: ObservableObject {
         var seconds = m.minutes * 60
         // Bedtime cuts short a mode that opens things. One that only locks can run on.
         if !m.openIDs.isEmpty, let hardStop { seconds = min(seconds, Int(hardStop.timeIntervalSinceNow)) }
-        guard session == nil, seconds > 0 else { return false }
+        guard session == nil, seconds > 0, !isStudying, m.openIDs.isEmpty || !clockIsOff else { return false }
         if let data = m.opens, let s = try? JSONDecoder().decode(FamilyActivitySelection.self, from: data) { remember(s) }
         return begin(UnlockSession(mode: .wallClock, deadline: Date().addingTimeInterval(TimeInterval(seconds)),
                                    armedAt: Date(), only: m.openIDs, modeID: m.id))
+    }
+
+    /// A study break. Everything opens, for free.
+    func startBreak(minutes: Int, hardStop: Date? = nil) -> Bool {
+        let seconds = min(minutes * 60, hardStop.map { Int($0.timeIntervalSinceNow) } ?? .max)
+        guard session == nil, seconds >= 60, !clockIsOff else { return false }
+        let was = isStudying
+        isStudying = false
+        let ok = begin(UnlockSession(mode: .wallClock, deadline: Date().addingTimeInterval(TimeInterval(seconds)),
+                                     armedAt: Date(), modeID: FocusMode.Kind.study.rawValue))
+        if !ok { isStudying = was }
+        return ok
+    }
+
+    /// Keeps the lock, the block screen and the reminders in step with studying.
+    func follow(_ s: StudySession?) {
+        isStudying = s?.isLocked ?? false
+        study = s
+        updateBusy()
+        let ids = (0..<4).map { "mg_study\($0)" }
+        notificationCenter.removePendingNotificationRequests(withIdentifiers: ids)
+        guard let s else { return }
+        let task = s.plan.task.isEmpty ? "it" : s.plan.task
+        func remind(_ n: Int, _ title: String, _ body: String, at date: Date) {
+            let wait = date.timeIntervalSince(AppClock.shared.now)
+            guard wait > 1 else { return }
+            let c = UNMutableNotificationContent()
+            c.title = title; c.body = body; c.sound = .default
+            notificationCenter.add(UNNotificationRequest(identifier: ids[n], content: c,
+                                                         trigger: UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false)))
+        }
+        func stop(round: Int, at date: Date, from n: Int) {
+            remind(n, "Stop. Break time.", "Round \(round) is done. Tap to start your \(s.plan.rest) minutes.", at: date)
+            remind(n + 1, "Seriously, stop.", "Breaks are part of it. Yours is waiting.", at: date.addingTimeInterval(180))
+        }
+        switch s.phase {
+        case .working:
+            stop(round: s.round, at: s.until, from: 0)
+        case .resting where s.isLastRound:
+            remind(2, "That's all \(s.plan.rounds) rounds", "Nice work. Everything's locked again.", at: s.until)
+        case .resting:
+            // The next round starts by itself, and Algeblock may not be open to say so.
+            remind(2, "Break's over", "Round \(s.round + 1) of \(s.plan.rounds) just started. Back to \(task).", at: s.until)
+            stop(round: s.round + 1, at: s.until.addingTimeInterval(TimeInterval(s.plan.work * 60)), from: 0)
+        case .breakReady, .done:
+            break
+        }
+    }
+    private var study: StudySession?
+
+    /// What the block screen says while something's on that solving can't change.
+    private func updateBusy() {
+        func clock(_ d: Date) -> String { d.formatted(date: .omitted, time: .shortened) }
+        var line: (String, Date)?, from = Date.distantPast
+        if let s = study, s.phase == .working { line = ("You're studying until \(clock(s.until)). Then you get a break.", s.until) }
+        else if let s = study, s.phase == .breakReady { line = ("Your break's ready. Open Algeblock to start it.", s.until) }
+        else if let s = study, s.phase == .resting, !s.isLastRound {
+            // The next round starts by itself, maybe with Algeblock closed.
+            let end = s.until.addingTimeInterval(TimeInterval(s.plan.work * 60))
+            line = ("You're studying until \(clock(end)). Then you get a break.", end); from = s.until
+        }
+        else if let s = session, let id = s.modeID, let kind = FocusMode.Kind(rawValue: id), kind != .study {
+            line = ("\(FocusMode(kind: kind, minutes: 0).name) time until \(clock(s.deadline)). Then your apps go back to normal.", s.deadline)
+        }
+        if let line { sharedDefaults?.set(["line": line.0, "from": from.timeIntervalSince1970, "until": line.1.timeIntervalSince1970], forKey: Keys.shieldBusy) }
+        else { sharedDefaults?.removeObject(forKey: Keys.shieldBusy) }
     }
 
     /// Saves the session, schedules its end, then opens things. In that order.
@@ -590,7 +681,7 @@ class ScreenTimeManager: ObservableObject {
             // The monitor vanished (reboot, reinstall) and its usage count with it.
             // Re-arm with the least that could be left, not the full amount. The
             // full amount made force-quitting a free refill.
-            let left = LockRules.budgetLeft(s, now: Date())
+            let left = LockRules.budgetLeft(s, now: clockNow)
             guard left > 0 else { return false }
             var again = s
             again.budgetSeconds = left
@@ -604,12 +695,15 @@ class ScreenTimeManager: ObservableObject {
     /// True when the clock is already full, so more time wouldn't fit.
     var isAtTimeCap: Bool { activeSecondsRemaining >= maxSeconds }
 
-    /// Locks now. Returns the seconds that were still left.
+    /// Locks now. Returns the seconds that were still left, and how many of them
+    /// were a quick reply. The free seconds are the ones used first.
     @discardableResult
-    func lockNow() -> Int {
+    func lockNow() -> (left: Int, borrowed: Int) {
         let left = activeSecondsRemaining
+        let spent = session.map { max(0, ($0.mode == .activeUse ? $0.budgetSeconds : Int($0.deadline.timeIntervalSince($0.armedAt))) - left) } ?? 0
+        let borrowed = max(0, (session?.quickSeconds ?? 0) - spent)
         endSession()
-        return left
+        return (left, min(left, borrowed))
     }
 
     // MARK: - Pending Unlock (signalled by ShieldActionExtension)
@@ -648,10 +742,10 @@ class ScreenTimeManager: ObservableObject {
         // scrolled the Unlock tab.
         let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             guard let self else { return }
-            // Round up: truncating to Int reported 0 with up to a second still
-            // left, expiring the session early.
-            let remaining = max(0, Int(expiry.timeIntervalSinceNow.rounded(.up)))
             DispatchQueue.main.async {
+                // Round up: truncating to Int reported 0 with up to a second still
+                // left, expiring the session early.
+                let remaining = max(0, Int(expiry.timeIntervalSince(self.clockNow).rounded(.up)))
                 self.timeRemainingSeconds = remaining
                 if remaining == 0, self.session != nil { self.endSession() }
             }
@@ -810,6 +904,7 @@ class ScreenTimeManager: ObservableObject {
         } else {
             sharedDefaults?.removeObject(forKey: Keys.session)
         }
+        updateBusy()
     }
 
     private func loadSession() {
@@ -954,7 +1049,7 @@ class ScreenTimeManager: ObservableObject {
         notificationCenter.removePendingNotificationRequests(withIdentifiers: ["mg_timeExpired"])
         // UNTimeIntervalNotificationTrigger rejects a non-positive interval and
         // throws — which used to take the whole grant down with it.
-        guard seconds > 0 else { return }
+        guard seconds > 0, session?.modeID != FocusMode.Kind.study.rawValue else { return }     // `follow` does those
         let content   = UNMutableNotificationContent()
         let mode = session?.modeID.flatMap(FocusMode.Kind.init(rawValue:)).map { FocusMode(kind: $0, minutes: 0).name }
         content.title = mode.map { "\($0) time's done" } ?? "Time's up"

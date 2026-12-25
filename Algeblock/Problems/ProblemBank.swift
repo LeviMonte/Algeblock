@@ -83,7 +83,7 @@ final class ProblemBank {
     private static let rules: [(mark: Character, find: NSRegularExpression, put: String)] = [
         ("1", try! NSRegularExpression(pattern: "(?<![\\d/.·])(?<![+−] )1 (second|liter|day|hour|meter|minute|year|week|bag|turn)s\\b"), "1 $1"),
         ("/", try! NSRegularExpression(pattern: "(?<![\\d/(])(\\d+/\\d+)(?=[a-zπθωρ](?![a-z]))"), "($1)"),
-        ("1", try! NSRegularExpression(pattern: "(?<![\\d.⁰¹²³⁴⁵⁶⁷⁸⁹/·(])([−+ ])1(?=[xyt](?![a-z]))"), "$1"),
+        ("1", try! NSRegularExpression(pattern: "(?m)(?<![\\d.⁰¹²³⁴⁵⁶⁷⁸⁹/·(])([−+ ]|^)1(?=[xytuv](?![a-z]))"), "$1"),
         ("/", try! NSRegularExpression(pattern: "(?m)(^|= |and )(\\d+/\\d+) = \\2(?!\\d)"), "$1$2"),
     ]
 
@@ -133,7 +133,13 @@ final class ProblemBank {
     }
 
     let seeds: [String: [UInt16]]
-    init(data: Data) { seeds = Self.decode(data) }
+    /// `heldBack` are the problems Learn shows worked out. Their answers are on
+    /// display, so they're never served.
+    init(data: Data, heldBack: [String: Int] = [:]) {
+        var all = Self.decode(data)
+        for (id, seed) in heldBack { all[id]?.removeAll { Int($0) == seed } }
+        seeds = all
+    }
 
     /// The bank shipped inside the app.
     static let shared: ProblemBank = {
@@ -142,7 +148,7 @@ final class ProblemBank {
             assertionFailure("ProblemBank.bin is missing from the app bundle")
             return ProblemBank(data: Data())
         }
-        return ProblemBank(data: data)
+        return ProblemBank(data: data, heldBack: LearnExamples.seeds)
     }()
 
     func count(_ t: ProblemTemplate) -> Int { seeds[t.id]?.count ?? 0 }

@@ -46,6 +46,7 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
         var stillLocked: [String]
         var modeID: String?
         var isQuick: Bool
+        var quickSeconds: Int?
     }
 
     private var session: Session? {
@@ -55,7 +56,9 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     /// The wall-clock window opens at the moment earned time runs out.
     override func intervalDidStart(for activity: DeviceActivityName) {
         super.intervalDidStart(for: activity)
-        if activity == continuousActivity { lockIfDeadlinePassed() }
+        // This one is only ever scheduled for the deadline, so being called a
+        // little early still means it's time. There isn't a second call.
+        if activity == continuousActivity { lockIfDeadlinePassed(within: 60) }
     }
 
     override func intervalDidEnd(for activity: DeviceActivityName) {
@@ -85,9 +88,9 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
         notifyTimeExpired()
     }
 
-    private func lockIfDeadlinePassed() {
+    private func lockIfDeadlinePassed(within slack: TimeInterval = 5) {
         guard let s = session else { applyShields(); return }     // nothing is unlocked
-        guard s.deadline.timeIntervalSinceNow <= 5 else { return } // still running
+        guard s.deadline.timeIntervalSinceNow <= slack else { return } // still running
         applyShields()
         if s.mode == .activeUse { notifyTimeExpired() }
     }

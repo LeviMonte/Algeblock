@@ -41,6 +41,8 @@ struct UnlockSession: Codable, Equatable {
     var modeID: String? = nil
     /// A quick reply. It wasn't earned, so ending early doesn't bank it.
     var isQuick = false
+    /// How much of it was a quick reply, when earned time was added on top.
+    var quickSeconds: Int? = nil
 
     /// Whose limit this is being spent from.
     var app: String? { modeID == nil ? only?.first : nil }

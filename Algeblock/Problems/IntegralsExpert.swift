@@ -91,7 +91,7 @@ private let t_i4_greens: ProblemTemplate = T("i4.greens", "Vector Calculus", "Ci
     switch w {
     case 0: return Q("\(F). Find the circulation ∮F·dr counterclockwise around the rectangle 0 ≤ x ≤ \(a), 0 ≤ y ≤ \(b).", curl * a * b, "Those e^(x²) and sin(y³) pieces look impossible. Do they contribute to the curl?", ["Green: ∮F·dr = ∬(Q_x − P_y) dA", "Q_x − P_y = \(m(q)) − (\(m(p))) = \(m(curl))", "\(m(curl))·\(a * b) = \(m(curl * a * b))"])
     case 1: return Q("\(F). The circulation ∮F·dr counterclockwise around the ellipse x²/\(a * a) + y²/\(b * b) = 1 is cπ. Find c.", curl * a * b, "What's the curl? What's the area of an ellipse?", ["Curl = \(m(curl)), a constant", "Ellipse area = π·\(a)·\(b)", "c = \(m(curl * a * b))"])
-    default: return Q("\(F). Find ∮F·dr CLOCKWISE around the triangle (0, 0), (\(2 * a), 0), (0, \(b)).", -curl * a * b, "Green's theorem assumes a direction. Which one?", ["Curl = \(m(curl)), area = \(a * b)", "Counterclockwise gives \(m(curl * a * b)); clockwise flips the sign", "\(m(-curl * a * b))"]) } }
+    default: return Q("\(F). Find ∮F·dr clockwise around the triangle (0, 0), (\(2 * a), 0), (0, \(b)).", -curl * a * b, "Green's theorem assumes a direction. Which one?", ["Curl = \(m(curl)), area = \(a * b)", "Counterclockwise gives \(m(curl * a * b)); clockwise flips the sign", "\(m(-curl * a * b))"]) } }
 
 private let t_i4_conserv: ProblemTemplate = T("i4.conserv", "Vector Calculus", "For a gradient field, only the endpoints matter",
   "∇f·dr is the tiny change in f. Adding tiny changes along any path gives the total change, however the path twists.") { g in
@@ -131,12 +131,12 @@ private let t_i4_charode: ProblemTemplate = T("i4.charode", "Differential Equati
     let p = -(r + s), q = r * s
     return Q("Solve y″\(p == 0 ? "" : (p > 0 ? " + " : " − ") + co(abs(p), "y′")) \(q > 0 ? "+" : "−") \(co(abs(q), "y")) = 0 with y(0) = \(m(y0)) and y′(0) = \(m(yp)). What is y(ln 2)?", v, "Which exponentials solve it? Then what do the starting values tell you?", ["r²\(p == 0 ? "" : (p > 0 ? " + " : " − ") + co(abs(p), "r")) \(q > 0 ? "+" : "−") \(abs(q)) = 0 gives r = \(m(r)) and r = \(m(s))", "A + B = \(m(y0)) and \(m(r))A + (\(m(s)))B = \(m(yp)), so A = \(m(A)), B = \(m(B))", "At ln 2, e^(rx) = 2ʳ: y = \(v.s)"]) }
 
-private let t_i4_logistic: ProblemTemplate = T("i4.logistic", "Differential Equations", "Growth is fastest at half the capacity",
-  "P(1 − P/K) is a downward parabola with zeros at 0 and K. Its peak sits exactly in the middle.") { g in
-    let K = 20 * g.i(1, 60), r = g.i(1, 9), w = g.i(0, 1)
-    if w == 0 { return Q("A population follows dP/dt = 0.\(r)·P(1 − P/\(K)). At what population is it growing fastest?", K / 2, "Think of dP/dt as a function of P. What shape is its graph?", ["dP/dt is a parabola in P with zeros at 0 and \(K)", "Peak at the midpoint: \(K / 2)"]) }
-    let v = Rat(r * K, 40)
-    return Q("A population follows dP/dt = 0.\(r)·P(1 − P/\(K)). What is its greatest possible growth rate (individuals per unit time)?", v, "At which P is this biggest?", ["Fastest at P = \(K / 2)", "0.\(r)·\(K / 2)·½ = \(v.s)"]) }
+private let t_i4_logistic: ProblemTemplate = T("i4.logistic", "Differential Equations", "Track P/(K − P), and logistic growth is plain exponential growth",
+  "Separating the variables gives ln(P/(K − P)). That ratio grows like eᵗ the whole way, even while P itself levels off.") { g in
+    let a = g.i(2, 12), b = g.i(1, 9), j = g.i(1, 40), K = a * (b + 1) * j, n = b * (a - 1); guard n > 1, K <= 3000 else { return nil }
+    let p0 = K / a, p1 = b * K / (b + 1); guard p1 > p0 else { return nil }
+    return Q("A population follows dP/dt = P(1 − P/\(K)) and starts at \(p0). The time it takes to reach \(p1) equals ln(n). Find n.", n, "Separate the variables. What does the P side integrate to?",
+             ["∫ dP/(P(1 − P/\(K))) = ln(P/(\(K) − P))", "Start: \(p0)/\(K - p0) = \(Rat(p0, K - p0).s)", "End: \(p1)/\(K - p1) = \(Rat(p1, K - p1).s)", "n = \(Rat(p1, K - p1).s) ÷ \(Rat(p0, K - p0).s) = \(n)"]) }
 
 private let t_i4_euler: ProblemTemplate = T("i4.euler", "Differential Equations", "Follow the tangent line a short way, then re-aim",
   "Each step pretends the slope stays constant. It drifts away from the true curve, and smaller steps drift less.") { g in
@@ -144,9 +144,11 @@ private let t_i4_euler: ProblemTemplate = T("i4.euler", "Differential Equations"
     return Q("Use Euler's method with step size 1 to estimate y(\(x0 + 2)) if y′ = \(terms([(a, "x"), (b, "y")])) and y(\(x0)) = \(m(y0)).", y2, "What's the slope at the starting point? Where does that take you after one step?", ["Slope at (\(x0), \(m(y0))) = \(m(a * x0 + b * y0)) → y₁ = \(m(y1))", "Slope at (\(x0 + 1), \(m(y1))) = \(m(a * (x0 + 1) + b * y1)) → y₂ = \(m(y2))"]) }
 
 private let t_i4_mixing: ProblemTemplate = T("i4.mixing", "Differential Equations", "Rate of change = rate in − rate out",
-  "That one line is the whole model. Plug in the start to get the first rate, or set it to zero to find where things settle, without solving anything.") { g in
+  "That one line is the whole model. Solve it and the distance from the final amount shrinks by the same fraction in every stretch of time.") { g in
     let c = g.i(1, 20), r = g.i(1, 12), V = 10 * g.i(1, 30), s0 = g.i(0, 60), w = g.i(0, 1); guard c * V <= 2500 else { return nil }
-    if w == 0 { return Q("Brine with \(c) g/L of salt flows into a \(V) L tank at \(r) L/min, and the well-mixed solution drains at the same rate. The tank starts with \(s0) g of salt. How many grams of salt are in it after a very long time?", c * V, "What must be true about the salt's rate of change in the long run?", ["dS/dt = \(c * r) − \(r)S/\(V) = 0", "S = \(c)·\(V) = \(c * V) g. The start doesn't matter."]) }
+    if w == 0 { let k = g.i(2, 6), S = Rat(c * V) + Rat(s0 - c * V, k); guard V % r == 0, V / r > 1, S.d <= 3, s0 != c * V else { return nil }
+        return Q("Brine with \(c) g/L of salt flows into a \(V) L tank at \(r) L/min, and the well-mixed solution drains at the same rate. The tank starts with \(s0) g of salt. How many grams of salt are in it after \(V / r)·ln(\(k)) minutes?", S, "Where does it end up in the long run? How far away does it start?",
+                 ["Long run: \(c)·\(V) = \(c * V) g", "The gap fades like e^(−t/\(V / r)), so by then it's 1/\(k) as big", "\(c * V) − (\(c * V) − \(s0))/\(k) = \(S.s) g"]) }
     let v = Rat(c * r) - Rat(r * s0, V); guard v.d <= 12 else { return nil }
     return Q("Brine with \(c) g/L of salt flows into a \(V) L tank at \(r) L/min, and the well-mixed solution drains at the same rate. At the start there are \(s0) g of salt in the tank. How fast is the amount of salt changing at that moment, in g/min?", v, "How much salt comes in each minute? How much leaves?", ["In: \(c)·\(r) = \(c * r) g/min", "Out: \(r)·\(s0)/\(V) = \(Rat(r * s0, V).s) g/min", "\(v.s) g/min"]) }
 
