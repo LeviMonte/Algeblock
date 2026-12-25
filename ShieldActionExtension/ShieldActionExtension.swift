@@ -38,7 +38,7 @@ class ShieldActionExtension: ShieldActionDelegate {
         case .secondaryButtonPressed:
             signalPendingUnlock(application)      // "Solve a problem"
             completionHandler(.close)
-        @unknown default:
+        default:
             completionHandler(.close)
         }
     }

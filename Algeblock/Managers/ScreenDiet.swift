@@ -100,6 +100,20 @@ struct DietPlan: Codable, Equatable {
     }
 }
 
+/// Read field by field, so adding one in a later version can't make an older
+/// save unreadable and quietly put everyone back on the default plan.
+extension DietPlan {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(startDay: try c.decode(Date.self, forKey: .startDay))
+        startMinutes = try c.decodeIfPresent(Int.self, forKey: .startMinutes) ?? startMinutes
+        weeklyCut    = try c.decodeIfPresent(Int.self, forKey: .weeklyCut) ?? weeklyCut
+        floorMinutes = try c.decodeIfPresent(Int.self, forKey: .floorMinutes) ?? floorMinutes
+        bedtime      = try c.decodeIfPresent(Bedtime.self, forKey: .bedtime)
+        overtime     = try c.decodeIfPresent(Bool.self, forKey: .overtime) ?? overtime
+    }
+}
+
 /// One app's own minutes. The pace, bedtime and overtime switch are shared.
 struct AppLimit: Codable, Equatable {
     var minutes: Int
@@ -132,6 +146,17 @@ final class ScreenDiet: ObservableObject {
         var quick    = 0        // quick replies used
         var apps: [String: Int] = [:]       // `unlocked`, for apps with their own limit
         var appsOver: [String: Int] = [:]   // `overtime`, the same way
+
+        init() {}
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            func int(_ k: CodingKeys) throws -> Int { try c.decodeIfPresent(Int.self, forKey: k) ?? 0 }
+            unlocked = try int(.unlocked); unlocks = try int(.unlocks); earns = try int(.earns)
+            kept = try int(.kept); habit = try int(.habit); limit = try int(.limit)
+            overtime = try int(.overtime); quick = try int(.quick)
+            apps     = try c.decodeIfPresent([String: Int].self, forKey: .apps) ?? [:]
+            appsOver = try c.decodeIfPresent([String: Int].self, forKey: .appsOver) ?? [:]
+        }
     }
 
     private enum Keys {
@@ -247,9 +272,11 @@ final class ScreenDiet: ObservableObject {
     var isOvertime: Bool { overtimeLeft > 0 }
 
     /// Two minutes to answer someone, three times a day, no problem needed. It
-    /// still counts toward the limit, so it can't turn into scrolling.
+    /// counts toward the limit, and once that's gone, toward overtime. Any left
+    /// over still work past the limit: six minutes a day at the very most, and
+    /// "I can't answer my mom" is how people end up deleting the app.
     static let quickSeconds = 120, quickPerDay = 3
-    var quickRepliesLeft: Int { isBedtime || remainingToday == 0 ? 0 : max(0, Self.quickPerDay - today.quick) }
+    var quickRepliesLeft: Int { isBedtime ? 0 : max(0, Self.quickPerDay - today.quick) }
 
     func aim(at app: String?) {
         target = app.flatMap { appLimits[$0] == nil ? nil : $0 }
@@ -329,7 +356,7 @@ final class ScreenDiet: ObservableObject {
     /// so it doesn't touch what's waiting.
     func recordUnlock(_ seconds: Int, reason: UnlockReason, quick: Bool = false) {
         guard seconds > 0 else { return }
-        let over = max(0, seconds - remainingToday), app = target
+        let before = remainingToday, over = max(0, seconds - before), app = target
         if !quick { setUnclaimed(max(0, unclaimedSeconds - seconds)) }
         mutateToday {
             $0.overtime += over; $0.unlocked += seconds; $0.unlocks += 1
@@ -338,7 +365,7 @@ final class ScreenDiet: ObservableObject {
             if quick { $0.quick += 1 }
         }
         // Quick replies can eat into time that was already waiting.
-        if unclaimedSeconds > remainingToday, remainingToday > 0 || quick { setUnclaimed(remainingToday) }
+        if unclaimedSeconds > remainingToday, remainingToday > 0 || (quick && before > 0) { setUnclaimed(remainingToday) }
     }
 
     /// Solved it, then decided the phone could wait. The time stays available

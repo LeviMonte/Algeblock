@@ -22,18 +22,26 @@ struct TrustedClock: Codable, Equatable {
     /// allowance has to last a day before it counts.
     var zoneID: String
     var newZoneSince: Date?
+    /// Different after every restart. nil if iOS won't say.
+    var bootID: String?
 
     /// Small corrections from the network are normal.
     static let tolerance: TimeInterval = 120
     static let settle: TimeInterval = 24 * 3600
 
-    init(device: Date, uptime: TimeInterval, zoneID: String) {
-        lastTrusted = device; lastUptime = uptime; self.zoneID = zoneID
+    init(device: Date, uptime: TimeInterval, zoneID: String, bootID: String? = nil) {
+        lastTrusted = device; lastUptime = uptime; self.zoneID = zoneID; self.bootID = bootID
     }
 
-    mutating func read(device: Date, uptime: TimeInterval, deviceZone: String) -> Date {
+    /// ⚠️ A shorter uptime isn't the only sign of a restart. If the phone dies at
+    /// noon and is next opened after running longer than it had by then, uptime
+    /// has gone up, and the hours it was off looked like someone had moved the
+    /// clock. The app then ran hours behind for a day.
+    mutating func read(device: Date, uptime: TimeInterval, deviceZone: String, bootID: String? = nil) -> Date {
         let now: Date
-        if uptime < lastUptime {
+        let restarted = uptime < lastUptime || (bootID != nil && self.bootID != nil && bootID != self.bootID)
+        if let bootID { self.bootID = bootID }
+        if restarted {
             // Restarted. There's nothing to compare with, but time never runs backward.
             now = max(device, lastTrusted)
             suspectSince = nil
@@ -75,15 +83,15 @@ final class AppClock {
     private init() {
         let saved = UserDefaults.standard.data(forKey: Self.key)
             .flatMap { try? JSONDecoder().decode(TrustedClock.self, from: $0) }
-        clock = saved ?? TrustedClock(device: Date(), uptime: Self.uptime, zoneID: TimeZone.current.identifier)
+        clock = saved ?? TrustedClock(device: Date(), uptime: Self.uptime, zoneID: TimeZone.current.identifier, bootID: Self.bootID)
     }
 
     var now: Date {
         let before = clock
-        let t = clock.read(device: Date(), uptime: Self.uptime, deviceZone: TimeZone.current.identifier)
+        let t = clock.read(device: Date(), uptime: Self.uptime, deviceZone: TimeZone.current.identifier, bootID: Self.bootID)
         // Saving every read would be wasteful; a minute's drift changes nothing.
         if t.timeIntervalSince(before.lastTrusted) > 60 || clock.suspectSince != before.suspectSince
-            || clock.zoneID != before.zoneID || clock.newZoneSince != before.newZoneSince || !saved {
+            || clock.zoneID != before.zoneID || clock.newZoneSince != before.newZoneSince || clock.bootID != before.bootID || !saved {
             UserDefaults.standard.set(try? JSONEncoder().encode(clock), forKey: Self.key)
             saved = true
         }
@@ -96,6 +104,20 @@ final class AppClock {
         c.timeZone = TimeZone(identifier: clock.zoneID) ?? .current
         return c
     }
+
+    /// Can't change while the app is running, so it's read once.
+    private static let bootID: String? = {
+        #if canImport(Darwin)
+        var size = 0
+        guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 1 else { return nil }
+        var buf = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("kern.bootsessionuuid", &buf, &size, nil, 0) == 0 else { return nil }
+        let id = String(cString: buf)
+        return id.isEmpty ? nil : id
+        #else
+        return nil
+        #endif
+    }()
 
     /// Seconds since the phone started, counting time asleep.
     /// ProcessInfo.systemUptime stops while the phone sleeps, so it can't be used.

@@ -138,7 +138,7 @@ private let t_a3_expeq: ProblemTemplate = T("a3.expeq", "Exponential Equation", 
 private let t_a3_expquad: ProblemTemplate = T("a3.expquad", "Exponential Equation", "Look for a quadratic in disguise",
   "4ˣ is (2ˣ)². Call 2ˣ = u and it's an ordinary quadratic. But u can't be negative.") { g in
     let b = g.i(2, 5), n = g.i(1, 5), q = g.nz(20); let u = ipow(b, n); guard u <= 128, q != -u, q > 0 || isqrt(-q) == nil || true else { return nil }
-    guard q > 0 else { return nil }
+    guard q > 0, q != u else { return nil }
     return Q("Solve for x: \(b * b)ˣ \(q - u >= 0 ? "+" : "−") \(abs(q - u))·\(b)ˣ − \(u * q) = 0", n, "How is \(b * b)ˣ related to \(b)ˣ?", ["u = \(b)ˣ: \(poly([1, q - u, -u * q], "u")) = 0", "u = \(u) or u = −\(q) (impossible)", "\(b)ˣ = \(u) → x = \(n)"]) }
 
 private let t_a3_growth: ProblemTemplate = T("a3.growth", "Exponential Equation", "Count doublings, not years",

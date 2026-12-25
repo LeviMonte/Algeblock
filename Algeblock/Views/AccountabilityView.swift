@@ -126,19 +126,19 @@ struct AccountabilityView: View {
                         }
                     }
                 } header: {
-                    Text("Your Note")
+                    Text("Your note")
                 } footer: {
                     Text("Just a reminder for yourself. Algeblock has no way to verify a passcode is set, so this doesn't unlock or change anything in the app.")
                 }
 
                 // ── Limits ────────────────────────────────────
-                Section("What This Doesn't Do") {
+                Section("What this doesn't do") {
                     LimitRow(text: "Erasing the device clears the passcode. Drastic, but possible.")
                     LimitRow(text: "Your partner can always just tell you the code.")
                     LimitRow(text: "It won't stop you uninstalling if you skipped step 3.")
                 }
             }
-            .navigationTitle("Accountability Partner")
+            .navigationTitle("Accountability partner")
             .navigationBarTitleDisplayMode(.inline)
             .onPaper()
             .toolbar {

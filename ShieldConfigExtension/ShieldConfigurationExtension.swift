@@ -67,7 +67,7 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
         var lines: [String] = []
         if let note = todaysNote(id) { lines.append(note) }
         lines.append(notificationsAuthorized
-                     ? "To unlock it, solve a problem, then tap the notification."
+                     ? "Tap Solve a problem, then the notification that pops up."
                      : "Notifications are off, so open Algeblock from your Home Screen.")
         return lines.joined(separator: "\n")
     }

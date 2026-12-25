@@ -18,6 +18,7 @@ Algeblock blocks the apps you pick, using Apple's Screen Time. To open one, you 
 
 **Better at math**
 - 200,000 problems of 341 kinds: algebra, SAT math, derivatives, integrals and physics, up to AP Physics C, multivariable calculus and differential equations. All of them can be done without a calculator.
+- A Learn page for every kind of problem in the bank, 144 pages in all, with a worked example for each kind. A test fails if any kind is left out.
 - You never get the same problem twice.
 - It doesn't tell you which method to use. After you solve it, you'll see what made it work.
 - Kinds you miss come back later with different numbers.

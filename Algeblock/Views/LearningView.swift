@@ -58,12 +58,12 @@ struct TopicDetailView: View {
 
                 if !topic.whyItWorks.isEmpty { block("Why it works", topic.whyItWorks) }
                 block("When to use it", topic.whenToUse)
-                examples
+                if !topic.workedExample.isEmpty { examples }
+                kinds
                 if !topic.commonMistakes.isEmpty { mistakes }
 
-                // A malformed link must not crash the tab, so no force unwrap.
-                if !topic.videoURL.isEmpty, let url = URL(string: topic.videoURL) {
-                    Link(destination: url) { Label("Watch a video on this", systemImage: "play.rectangle") }
+                if let url = topic.videoSearch {
+                    Link(destination: url) { Label("Find a video on Khan Academy", systemImage: "play.rectangle") }
                         .font(.headline)
                 }
                 tryIt
@@ -96,6 +96,18 @@ struct TopicDetailView: View {
             } else if !topic.extraExamples.isEmpty {
                 Button("Show \(topic.extraExamples.count) more") { withAnimation { showAllExamples = true } }
                     .font(.headline).frame(minHeight: 44)
+            }
+        }
+    }
+
+    /// Each kind of problem in the topic: the idea, the reason, and one done out.
+    private var kinds: some View {
+        let all = topic.kinds
+        return VStack(alignment: .leading, spacing: 20) {
+            Heading(all.count == 1 ? "The big idea" : "The \(all.count) kinds you'll see")
+            ForEach(all, id: \.id) { t in
+                if t.id != all.first?.id { Rule() }
+                KindView(template: t, topic: topic, open: all.count == 1)
             }
         }
     }
@@ -139,6 +151,35 @@ struct TopicDetailView: View {
     }
 }
 
+private struct KindView: View {
+    let template: ProblemTemplate
+    let topic: LearningTopic
+    @State var open: Bool
+
+    private var example: MathProblem? {
+        LearnExamples.seeds[template.id].flatMap {
+            ProblemBank.build(template, seed: $0, subject: topic.subject, level: topic.level)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            MathText(template.idea, size: 18, weight: .semibold)
+            MathText(template.why, size: 17, design: .default)
+            if open, let p = example {
+                VStack(alignment: .leading, spacing: 14) {
+                    ProblemCardView(problem: p)
+                    MathText(p.answerDisplay, size: 22, weight: .semibold)
+                    MathStepsView(text: p.explanation)
+                }
+                .padding(.top, 6)
+            } else {
+                Button("See one worked out") { withAnimation { open = true } }.font(.headline).frame(minHeight: 44)
+            }
+        }
+    }
+}
+
 private struct PracticeRow: View {
     let problem: MathProblem
     @State private var shown = false
@@ -165,6 +206,8 @@ private struct PracticeRow: View {
 struct MathStepsView: View {
     let text: String
 
+    @ScaledMetric(relativeTo: .footnote) private var numberWidth: CGFloat = 14
+
     private var steps: [String] {
         text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
@@ -173,7 +216,7 @@ struct MathStepsView: View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text("\(i + 1)").font(.footnote.monospacedDigit()).foregroundStyle(Ink.soft).frame(width: 14, alignment: .trailing)
+                    Text("\(i + 1)").font(.footnote.monospacedDigit()).foregroundStyle(Ink.soft).frame(width: numberWidth, alignment: .trailing)
                     MathText(step, size: 17).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .accessibilityElement(children: .combine)

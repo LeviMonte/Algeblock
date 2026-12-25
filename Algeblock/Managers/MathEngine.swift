@@ -96,7 +96,8 @@ final class MathEngine {
     /// The problem to work on now: the unfinished one if there is one, else a new one.
     func current(subject: MathSubject, level: MathLevel) -> (problem: MathProblem, open: OpenProblem) {
         let key = ProblemScheduler.poolKey(subject, level)
-        if let o = open[key], let t = template(o.kind),
+        // An update can drop a problem that turned out to be bad. Don't bring it back.
+        if let o = open[key], let t = template(o.kind), scheduler.bank.seeds[o.kind]?.contains(UInt16(clamping: o.seed)) == true,
            let p = ProblemBank.build(t, seed: o.seed, subject: subject, level: level) {
             return (p, o)
         }

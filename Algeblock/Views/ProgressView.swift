@@ -133,7 +133,7 @@ struct ProgressTabView: View {
                         HStack(alignment: .firstTextBaseline) {
                             Text(m.topic)
                             Spacer(minLength: 12)
-                            Text("\(m.mastered) of \(m.kinds)").font(.subheadline.monospacedDigit()).foregroundStyle(Ink.soft)
+                            Text("\(m.started) of \(m.kinds) tried, \(m.mastered) solid").font(.subheadline.monospacedDigit()).foregroundStyle(Ink.soft)
                         }
                         Meter(value: m.share, color: m.share == 1 ? Ink.green : Ink.mark)
                     }
@@ -142,7 +142,7 @@ struct ProgressTabView: View {
                     .accessibilityElement(children: .combine)
                 }
             }
-            Text("A kind of problem counts once you've solved it first try, without a nudge, and known why it worked, three times over spaced-out tries.")
+            Text("A kind of problem is solid once you've solved it first try, without a nudge, and known why it worked, three times over spaced-out tries.")
                 .font(.footnote).foregroundStyle(Ink.soft)
         }
     }
@@ -153,7 +153,7 @@ struct ProgressTabView: View {
         VStack(alignment: .leading, spacing: 0) {
             Heading("All time")
             fact("Problems solved", "\(progress.totalSolved)", "")
-            fact("Right on the first try", progress.firstTryAccuracy.map { "\(Int(($0 * 100).rounded()))%" } ?? "—", "")
+            fact("Right on the first try", progress.firstTryAccuracy.map { "\(Int(($0 * 100).rounded()))%" } ?? "None yet", "")
             fact("In a row right now", "\(streaks.consecutiveFirstTry)", "best \(progress.longestStreak)")
             fact("Days in a row", "\(progress.currentDayStreak)", "")
         }

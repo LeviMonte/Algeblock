@@ -80,6 +80,11 @@ struct ProblemScheduler {
         let due = choices.filter { record($0.id).attempts > 0 && record($0.id).dueAt <= tick }
         let fresh = choices.filter { record($0.id).attempts == 0 }
 
+        // What you just missed comes first, while it's fresh. A quarter of the
+        // time something else goes ahead of it.
+        let missed = due.filter { record($0.id).box == 0 }
+        if let first = missed.min(by: { record($0.id).dueAt < record($1.id).dueAt }), g.i(1, 4) > 1 { return first }
+
         // Split between what's due and kinds you haven't met, so a run of misses
         // can't trap you in a loop of the same handful.
         if let first = due.min(by: { record($0.id).dueAt < record($1.id).dueAt }),

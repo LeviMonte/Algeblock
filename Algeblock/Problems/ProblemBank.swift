@@ -65,11 +65,27 @@ final class ProblemBank {
         case .derivative: category = .derivative
         case .text:       category = subject == .algebra ? .algebra : .applied
         }
-        return MathProblem(displayPrimary: fixArticles(d.text), lowerBound: d.lower, upperBound: d.upper,
+        return MathProblem(displayPrimary: tidy(fixArticles(d.text)), lowerBound: d.lower, upperBound: d.upper,
                            answerType: ans, level: level, category: category, technique: t.topic,
-                           explanation: d.steps.joined(separator: "\n"), hint: d.nudge,
+                           explanation: tidy(d.steps.joined(separator: "\n")), hint: d.nudge,
                            subject: subject, templateID: t.id, idea: t.idea, why: t.why)
     }
+
+    /// Things that only read badly for some numbers: "1 seconds", "1x", "3/2t"
+    /// (which could mean 3 over 2t), and "= 4/3 = 4/3".
+    static func tidy(_ s: String) -> String {
+        // Nearly every string has none of these, and looking first is much faster.
+        rules.reduce(s) { s, rule in
+            guard s.contains(rule.mark) else { return s }
+            return rule.find.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: rule.put)
+        }
+    }
+    private static let rules: [(mark: Character, find: NSRegularExpression, put: String)] = [
+        ("1", try! NSRegularExpression(pattern: "(?<![\\d/.·])(?<![+−] )1 (second|liter|day|hour|meter|minute|year|week|bag|turn)s\\b"), "1 $1"),
+        ("/", try! NSRegularExpression(pattern: "(?<![\\d/(])(\\d+/\\d+)(?=[a-zπθωρ](?![a-z]))"), "($1)"),
+        ("1", try! NSRegularExpression(pattern: "(?<![\\d.⁰¹²³⁴⁵⁶⁷⁸⁹/·(])([−+ ])1(?=[xyt](?![a-z]))"), "$1"),
+        ("/", try! NSRegularExpression(pattern: "(?m)(^|= |and )(\\d+/\\d+) = \\2(?!\\d)"), "$1$2"),
+    ]
 
     /// "A 8 kg cart" → "An 8 kg cart". The numbers are filled in by templates, so
     /// the article can only be settled once they're known.

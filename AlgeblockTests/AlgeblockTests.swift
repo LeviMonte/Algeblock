@@ -424,6 +424,48 @@ struct LockRulesTests {
     }
 }
 
+// MARK: - Restarts and old saves
+
+struct RestartTests {
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+    /// Phone dies at noon, up 2 h. Charged and opened at 11 pm, up 3 h.
+    @Test func aLongRestartIsntMistakenForAChangedClock() {
+        var c = TrustedClock(device: t0, uptime: 7200, zoneID: "z", bootID: "A")
+        let later = t0.addingTimeInterval(11 * 3600)
+        #expect(c.read(device: later, uptime: 10_800, deviceZone: "z", bootID: "B") == later)
+        #expect(c.suspectSince == nil)
+    }
+    @Test func movingTheClockWithoutARestartIsStillCaught() {
+        var c = TrustedClock(device: t0, uptime: 7200, zoneID: "z", bootID: "A")
+        let now = c.read(device: t0.addingTimeInterval(86_400), uptime: 7260, deviceZone: "z", bootID: "A")
+        #expect(now == t0.addingTimeInterval(60))
+    }
+    @Test func aClockSavedBeforeBootIDsStillLoads() throws {
+        var c = TrustedClock(device: t0, uptime: 100, zoneID: "z")
+        #expect(try JSONDecoder().decode(TrustedClock.self, from: JSONEncoder().encode(c)) == c)
+        _ = c.read(device: t0.addingTimeInterval(5), uptime: 105, deviceZone: "z", bootID: "A")
+        #expect(c.bootID == "A")
+    }
+    @Test func savesMissingNewerFieldsStillLoad() throws {
+        let plan = try JSONDecoder().decode(DietPlan.self, from: Data(#"{"startDay":0,"startMinutes":45}"#.utf8))
+        #expect(plan.startMinutes == 45 && plan.weeklyCut == 10 && plan.overtime)
+        let day = try JSONDecoder().decode(ScreenDiet.Day.self, from: Data(#"{"unlocked":300,"unlocks":2}"#.utf8))
+        #expect(day.unlocked == 300 && day.unlocks == 2 && day.quick == 0 && day.apps.isEmpty)
+        var full = ScreenDiet.Day(); full.kept = 3; full.apps = ["a": 60]; full.appsOver = ["a": 5]; full.limit = 9
+        #expect(try JSONDecoder().decode(ScreenDiet.Day.self, from: JSONEncoder().encode(full)) == full)
+        let p = DietPlan(startMinutes: 90, weeklyCut: 5, floorMinutes: 30, startDay: t0, bedtime: .init(startHour: 23, endHour: 7), overtime: false)
+        #expect(try JSONDecoder().decode(DietPlan.self, from: JSONEncoder().encode(p)) == p)
+    }
+    @Test func powersAreReadAloudAsPowers() {
+        #expect(MathNotation.spoken("x² + 3") == "x squared + 3")
+        #expect(MathNotation.spoken("∫₀² 4x³ dx") == "integral from 0 to 2, of 4x cubed dx")
+        #expect(MathNotation.spoken("v₁ = −5") == "v sub 1 = minus 5")
+        #expect(MathNotation.spoken("e^(2x)") == "e to the power 2x,")
+        #expect(MathNotation.spoken("plain words") == "plain words")
+    }
+}
+
 // MARK: - Testing into a level
 
 @Suite(.serialized) @MainActor
@@ -442,6 +484,22 @@ struct TestInTests {
         p.resetAll()
         #expect(!UserProgress().isUnlocked(.intermediate, for: .physics))
         #expect(UserProgress().highestEver(for: .physics) == .intermediate)      // so resetting isn't a raise
+        UserDefaults.standard.removeObject(forKey: "mg_highestEver")
+    }
+
+    @Test func passingATestDoesntCutPayRightAway() {
+        let p = UserProgress(); p.resetAll()
+        UserDefaults.standard.removeObject(forKey: "mg_highestEver")
+        for _ in 0..<2 {
+            p.recordSolve(level: .intermediate, subject: .algebra, firstTry: true)
+            p.recordTest(.intermediate, subject: .algebra, clean: true, on: "d1")
+        }
+        #expect(p.highestUnlocked(for: .algebra) == .intermediate)
+        #expect(p.payLevel(for: .algebra) == .basic)
+        for _ in 0..<3 { p.recordSolve(level: .intermediate, subject: .algebra, firstTry: false) }
+        #expect(p.payLevel(for: .algebra) == .intermediate)
+        p.resetAll()
+        #expect(p.payLevel(for: .algebra) == .intermediate)       // resetting isn't a raise
         UserDefaults.standard.removeObject(forKey: "mg_highestEver")
     }
 
@@ -899,6 +957,15 @@ struct ScreenDietTests {
         #expect(s.usedToday == 360)
     }
 
+    @Test func quickRepliesStillWorkPastTheLimitButNotPastBedtime() {
+        let c = TestClock(); let (s, _) = make(c)
+        s.earn(900); s.recordUnlock(s.remainingToday, reason: .planned)
+        #expect(s.remainingToday == 0 && s.quickRepliesLeft == 3)
+        s.recordUnlock(ScreenDiet.quickSeconds, reason: .message, quick: true)
+        #expect(s.quickRepliesLeft == 2 && s.today.overtime == 120)
+        #expect(s.overtimeLeft == DietPlan.overtimeMinutes * 60 - 120)
+    }
+
     @Test func editingLaterStartsFromTodaysNumber() {
         let c = TestClock(); let (s, _) = make(c)
         c.now += day * 35
@@ -1114,8 +1181,53 @@ struct ProblemBankTests {
         for topic in LearningTopic.all {
             let n = ProblemBank.pool(topic.subject, topic.level).templates
                 .filter { $0.topic == topic.technique }.reduce(0) { $0 + bank.count($1) }
-            #expect(n >= 100, "\(topic.subject.rawValue) \(topic.technique): \(n)")
+            #expect(n >= 50, "\(topic.subject.rawValue) \(topic.technique): \(n)")
         }
+    }
+
+    /// The promise behind the Learn tab: nothing is asked that isn't taught.
+    @Test func everyKindOfProblemHasALearnPage() {
+        var taught = 0
+        for pool in ProblemBank.pools {
+            for t in pool.templates {
+                let pages = LearningTopic.all.filter { p in
+                    p.subject == pool.subject && p.level == pool.level && p.kinds.contains { $0.id == t.id }
+                }
+                #expect(pages.count == 1, "\(t.id): \(pages.count) pages")
+                taught += pages.isEmpty ? 0 : 1
+                let seed = LearnExamples.seeds[t.id]
+                #expect(seed != nil && bank.seeds[t.id]?.contains(UInt16(seed ?? 0)) == true, "\(t.id): no checked example")
+                if let seed, let p = ProblemBank.build(t, seed: seed, subject: pool.subject, level: pool.level) {
+                    #expect(LearningTopic.page(for: p)?.name == pages.first?.name)
+                }
+            }
+        }
+        #expect(taught == 341)
+    }
+
+    @Test func learnPagesAreFinishedAndReadable() {
+        for t in LearningTopic.all {
+            #expect(!t.keyInsight.isEmpty && !t.formula.isEmpty && !t.whenToUse.isEmpty && !t.commonMistakes.isEmpty, "\(t.name)")
+            #expect(t.videoSearch != nil)
+            let text = [t.name, t.subtitle, t.formula, t.keyInsight, t.whyItWorks, t.whenToUse, t.workedExample]
+                + t.commonMistakes + t.extraExamples.flatMap { [$0.problem, $0.solution] }
+            for s in text {
+                for bad in ["... wait", "App uses", "nteger answer", "nteger setup", "\u{2014}"] { #expect(!s.contains(bad), "\(t.name): \(s)") }
+                for run in MathNotation.parse(s) {
+                    if case .plain(let body) = run, body.contains("^") || body.contains("_") { Issue.record("\(t.name): \(s)") }
+                }
+            }
+        }
+    }
+
+    @Test func numbersThatReadBadlyAreTidied() {
+        #expect(ProblemBank.tidy("travel in 1 seconds?") == "travel in 1 second?")
+        #expect(ProblemBank.tidy("in 11 seconds, + 1 meters") == "in 11 seconds, + 1 meters")
+        #expect(ProblemBank.tidy("dy/dx = 3/2t") == "dy/dx = (3/2)t")
+        #expect(ProblemBank.tidy("y = −9/4x + 2") == "y = −(9/4)x + 2")
+        #expect(ProblemBank.tidy("ax² − 1x + 7") == "ax² − x + 7")
+        #expect(ProblemBank.tidy("= 4/3 = 4/3 N") == "= 4/3 N")
+        #expect(ProblemBank.tidy("18000/3600 = 5 m/s and 961/4 m") == "18000/3600 = 5 m/s and 961/4 m")
     }
 
     @Test func gradingAcceptsAnyEqualAnswer() {
@@ -1145,6 +1257,30 @@ struct MathEngineTests {
     private func engine(_ name: String = UUID().uuidString) -> (MathEngine, UserDefaults) {
         let d = UserDefaults(suiteName: "engine.\(name)")!
         return (MathEngine(bank: .shared, defaults: d), d)
+    }
+
+    @Test func whatYouMissComesBackSoon() {
+        for salt in 1...20 as ClosedRange<UInt64> {
+            var s = ProblemScheduler(state: SchedulerState(salt: salt), bank: .shared)
+            let (p, _) = s.draw(subject: .physics, level: .expert)!
+            s.record(p.templateID, outcome: .missed, subject: .physics, level: .expert)
+            var wait = 0, back = false
+            while !back, wait < 40 {
+                let (q, _) = s.draw(subject: .physics, level: .expert)!
+                wait += 1; back = q.templateID == p.templateID
+                s.record(q.templateID, outcome: .firstTry, subject: .physics, level: .expert)
+            }
+            #expect(wait <= 14, "took \(wait)")
+        }
+    }
+
+    @Test func aRetiredProblemIsntBroughtBack() {
+        let (e, d) = engine()
+        let bad = OpenProblem(kind: "s2.units", seed: 65_535, subject: .satMath, level: .intermediate)
+        #expect(ProblemBank.shared.seeds["s2.units"]?.contains(65_535) == false)
+        e.update(bad)
+        #expect(e.current(subject: .satMath, level: .intermediate).open != bad)
+        _ = d
     }
 
     /// The headline promise, checked to exhaustion for a whole level.

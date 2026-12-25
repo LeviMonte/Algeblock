@@ -11,6 +11,7 @@
 //
 
 import SwiftUI
+import Accessibility
 import Combine   // Timer.publish
 import UIKit
 
@@ -19,8 +20,8 @@ struct AnswerPadView: View {
     /// Seconds before an answer can be submitted.
     let thinkSeconds: Int
     let triesLeft: Int
-    /// Called with whether the submitted answer was right.
-    let onSubmit: (Bool) -> Void
+    /// Called with whether the submitted answer was right, and what it was.
+    let onSubmit: (Bool, String) -> Void
 
     @State private var typed = ""
     @State private var choice: Int?
@@ -59,23 +60,27 @@ struct AnswerPadView: View {
     }
 
     private func submit() {
-        let right: Bool
-        if case .choice(_, let answer) = problem.answerType {
+        let right: Bool, said: String
+        if case .choice(let options, let answer) = problem.answerType {
             right = choice == answer
+            said = choice.map { options[$0] } ?? ""
         } else {
             let grade = problem.grade(typed)
             if grade == .rounded {
                 note = "Very close, but that's rounded. Give the exact answer as a fraction. This didn't cost a try."
+                AccessibilityNotification.Announcement(note ?? "").post()
                 return
             }
             right = grade == .right
+            said = typed
         }
         UINotificationFeedbackGenerator().notificationOccurred(right ? .success : .error)
         if !right && triesLeft > 1 {
             note = Self.wrongNote
             typed = ""
+            AccessibilityNotification.Announcement(Self.wrongNote).post()
         }
-        onSubmit(right)
+        onSubmit(right, said)
     }
 
     // MARK: Choices

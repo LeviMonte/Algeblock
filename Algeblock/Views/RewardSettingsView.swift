@@ -77,7 +77,7 @@ struct RewardSettingsView: View {
             .sheet(isPresented: $showLockSheet) {
                 PasswordSetupView().environmentObject(rewards)
             }
-            .alert("Enter Password", isPresented: $showUnlockPrompt) {
+            .alert("Enter password", isPresented: $showUnlockPrompt) {
                 SecureField("Password", text: $passwordEntry)
                 Button("Unlock") {
                     unlockError = !rewards.unlock(with: passwordEntry)
@@ -97,7 +97,7 @@ struct RewardSettingsView: View {
                 isPresented: $showResetConfirm,
                 titleVisibility: .visible
             ) {
-                Button("Reset All", role: .destructive) { rewards.resetToDefaults() }
+                Button("Reset all", role: .destructive) { rewards.resetToDefaults() }
                 Button("Cancel", role: .cancel) {}
             }
         }
@@ -229,7 +229,7 @@ private struct PasswordSetupView: View {
         NavigationStack {
             Form {
                 if rewards.isLocked {
-                    Section("Current Password") {
+                    Section("Current password") {
                         SecureField("Current password", text: $current)
                     }
                 }
@@ -238,7 +238,7 @@ private struct PasswordSetupView: View {
                     SecureField("New password", text: $newPass)
                     SecureField("Confirm", text: $confirm)
                 } header: {
-                    Text(rewards.isLocked ? "New Password" : "Password")
+                    Text(rewards.isLocked ? "New password" : "Password")
                 } footer: {
                     Text("At least 4 characters. Have your partner type it in and keep it. Don't watch.")
                 }
@@ -255,7 +255,7 @@ private struct PasswordSetupView: View {
                 }
 
                 Section {
-                    Button("Save Password") { save() }
+                    Button("Save password") { save() }
                         .fontWeight(.semibold)
                         .disabled(newPass.count < 4 || newPass != confirm)
                 }
@@ -271,7 +271,7 @@ private struct PasswordSetupView: View {
                     }
                 }
             }
-            .navigationTitle(rewards.isLocked ? "Change Password" : "Set Password")
+            .navigationTitle(rewards.isLocked ? "Change password" : "Set password")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

@@ -252,6 +252,36 @@ enum MathNotation {
         return spaced(runs)
     }
 
+    /// How VoiceOver should say it. Raised and lowered text is only a font size to
+    /// VoiceOver, so x² was read as "x 2".
+    static func spoken(_ input: String) -> String {
+        var out = "", op: Character?
+        for run in parse(input) {
+            switch run {
+            case .plain(let s):
+                op = s.last.flatMap { limitOperators.contains($0) ? $0 : nil }
+                out += words(s)
+            case .sub(let s):
+                out += op != nil ? " from \(words(s))" : " sub \(words(s))"
+            case .sup(let s):
+                if op != nil { out += " to \(words(s)), of "; op = nil }
+                else if s == "2" { out += " squared" }
+                else if s == "3" { out += " cubed" }
+                else { out += " to the power \(words(s))," }
+            }
+        }
+        return out.split(whereSeparator: { $0 == " " || $0 == "\u{2009}" }).joined(separator: " ")
+            .replacingOccurrences(of: " ,", with: ",")
+    }
+    private static func words(_ s: String) -> String {
+        s.reduce(into: "") { $0 += symbolNames[$1].map { " \($0) " } ?? String($1) }
+    }
+    private static let symbolNames: [Character: String] = [
+        "∫": "integral", "∑": "sum", "∮": "loop integral", "−": "minus", "·": "times", "×": "times", "√": "root",
+        "′": "prime", "″": "double prime", "∂": "partial", "∇": "gradient", "→": "goes to", "∞": "infinity",
+        "≤": "at most", "≥": "at least", "≈": "about", "≠": "not equal to", "∝": "is proportional to", "⟨": "vector", "⟩": "",
+    ]
+
     /// Operators whose limits are written as scripts hanging off the symbol.
     private static let limitOperators: Set<Character> = ["∫", "∑", "∏", "∮"]
 
@@ -334,6 +364,7 @@ struct MathText: View {
 
     var body: some View {
         styled(size * scale)
+            .accessibilityLabel(MathNotation.spoken(expression))
             .foregroundStyle(color)
             .multilineTextAlignment(alignment)
             .fixedSize(horizontal: false, vertical: true)

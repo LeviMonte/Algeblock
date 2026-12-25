@@ -13,7 +13,7 @@ def lim(e,x,v='h'): f=fn(e,v);return (f(x+1e-5)+f(x-1e-5))/2
 R['d1.limdef']=lambda t,n:lim(g1(t,r'of \[(.*)\]/h\.'),0) if 0 else (lambda f:(f(1e-4)-f(-1e-4))/2e-4)(P(t,r'of \[(.*)\]/h\.','h'))
 R['d1.lim0']=lambda t,n:(lambda a,N:d(N,a))(num(g1(t,r'x → (\S+) of')),P(t,r'of \((.*?)\)/\('))
 def unk(t,n):
-    m=re.search(r'ax² ([+−]) (\d+)x.*x = (\S+) is (\S+)\. ',t);b=int(m[2])*(1 if m[1]=='+' else -1);return (num(m[4])-b)/(2*num(m[3]))
+    m=re.search(r'ax² ([+−]) (\d*)x.*x = (\S+) is (\S+)\. ',t);b=int(m[2] or 1)*(1 if m[1]=='+' else -1);return (num(m[4])-b)/(2*num(m[3]))
 R['d1.unknown']=unk
 def tb(t): return [num(x) for x in re.search(r'f = (\S+), f′ = (\S+), g = (\S+), g′ = (\S+)\. ',t).groups()]
 R['d2.prodtable']=lambda t,n:(lambda f,a,g,b:d(lambda x:(f+a*x)*(g+b*x),0))(*tb(t))

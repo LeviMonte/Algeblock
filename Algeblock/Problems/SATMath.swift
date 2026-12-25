@@ -107,7 +107,7 @@ private let t_s2_circle: ProblemTemplate = T("s2.circle", "Geometry", "An arc is
 
 private let t_s2_units: ProblemTemplate = T("s2.units", "Ratios", "Multiply by fractions equal to 1",
   "60 min/1 hr equals 1, so multiplying by it changes the units and not the amount. Line up units so they cancel.") { g in
-    let v = 18 * g.i(1, 20), t = g.i(1, 12); return Q("A drone flies at \(v) km/h. How many METERS does it travel in \(t) seconds?", v * 1000 * t / 3600, "How many meters per second is that?", ["\(v) km/h = \(v * 1000)/3600 = \(v * 5 / 18) m/s", "× \(t) s = \(v * 5 / 18 * t) m"]) }
+    let v = 18 * g.i(1, 20), t = g.i(1, 12); return Q("A drone flies at \(v) km/h. How many meters does it travel in \(t) seconds?", v * 1000 * t / 3600, "How many meters per second is that?", ["\(v) km/h = \(v * 1000)/3600 = \(v * 5 / 18) m/s", "× \(t) s = \(v * 5 / 18 * t) m"]) }
 
 let satIntermediate: [ProblemTemplate] = [
     t_s2_slope, t_s2_perp, t_s2_interp, t_s2_func, t_s2_shift, t_s2_vertex, t_s2_prob, t_s2_circle,

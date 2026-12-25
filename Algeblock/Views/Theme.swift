@@ -133,7 +133,7 @@ struct MinutesSwipe: View {
     private func set(_ m: Int) { minutes = min(max(m, range.lowerBound), range.upperBound) }
     private func step(_ symbol: String, _ by: Int) -> some View {
         Button { set(minutes + by) } label: {
-            Image(systemName: symbol).font(.headline).foregroundStyle(Ink.ink).frame(width: 48, height: 36)
+            Image(systemName: symbol).font(.headline).foregroundStyle(Ink.ink).frame(width: 52, height: 44)
         }
         .buttonStyle(KeyButton(radius: 12))
     }

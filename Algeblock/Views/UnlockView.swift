@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import Accessibility
 import PencilKit
 import FamilyControls
 import ManagedSettings
@@ -32,6 +33,12 @@ struct UnlockView: View {
         var filed = false
         /// Trying to open this level rather than earn time.
         var testing = false
+        /// The test is already over, but the problem can still be finished.
+        var testLost = false
+        /// The last answer they gave that was wrong.
+        var said: String?
+        /// Asked to be shown how instead of answering.
+        var gaveUp = false
     }
 
     private enum Phase { case home, solving, solved, missed }
@@ -50,6 +57,8 @@ struct UnlockView: View {
     @State private var quickFailed = false
 
     private let engine = MathEngine.shared
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .caption) private var chipWidth: CGFloat = 80
 
     var body: some View {
         NavigationStack {
@@ -61,7 +70,7 @@ struct UnlockView: View {
                     case .solved:  if let a = attempt { SolvedView(problem: a.problem,
                                                                    earned: earned, worth: worth, testNote: testNote, onPick: file(knewWhy:),
                                                                    another: { start(a.problem.level, testing: a.testing) }, done: goHome) }
-                    case .missed:  if let a = attempt { MissedView(problem: a.problem,
+                    case .missed:  if let a = attempt { MissedView(problem: a.problem, said: a.said, gaveUp: a.gaveUp, testNote: testNote,
                                                                    another: { start(a.problem.level) }, done: goHome) }
                     }
                 }
@@ -162,7 +171,7 @@ struct UnlockView: View {
             }
             .foregroundStyle(on ? Ink.onMark : Ink.ink)
             .padding(.vertical, 10)
-            .frame(width: 80)
+            .frame(width: chipWidth)
         }
         .buttonStyle(KeyButton(selected: on))
         // iOS reads out the app's real name from its label. We can't know it.
@@ -174,7 +183,7 @@ struct UnlockView: View {
 
     private var levels: some View {
         VStack(alignment: .leading, spacing: 12) {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 12) {
                 ForEach(MathLevel.allCases, id: \.self) { level in
                     let unlocked = progress.isUnlocked(level, for: subject)
                     let testable = !unlocked && level == progress.nextToTest(for: subject)
@@ -274,7 +283,7 @@ struct UnlockView: View {
     }
 
     private func quickReply() {
-        let added = screenTime.grantTime(seconds: min(ScreenDiet.quickSeconds, diet.remainingToday), hardStop: diet.hardStop,
+        let added = screenTime.grantTime(seconds: ScreenDiet.quickSeconds, hardStop: diet.hardStop,
                                          app: diet.target, stillLocked: Array(diet.appLimits.keys), quick: true)
         quickFailed = added == 0
         diet.recordUnlock(added, reason: .message, quick: true)
@@ -288,13 +297,21 @@ struct UnlockView: View {
         ProblemCardView(problem: a.problem).padding(.horizontal, 16).padding(.top, 8)
 
         VStack(alignment: .leading, spacing: 20) {
+            if let testNote {
+                Text(testNote).font(.headline).foregroundStyle(Ink.red).fixedSize(horizontal: false, vertical: true)
+            } else if a.testing {
+                Text(progress.testRun[a.problem.subject.rawValue] == nil
+                     ? "This is a test. Get two in a row on the first try, no nudge, and \(a.problem.level.displayName) opens."
+                     : "Second and last one. First try, no nudge.")
+                    .font(.headline).foregroundStyle(Ink.ink).fixedSize(horizontal: false, vertical: true)
+            }
             Text(ThinkPrompt.line(for: a.problem))
                 .font(.subheadline).foregroundStyle(Ink.soft)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 10) {
                 Button("Scratch paper", systemImage: "pencil.and.scribble") { showScratch = true }
-                Button(showNudge ? "Hide nudge" : (a.open.nudgeUsed ? "Nudge" : "Nudge, ½ time"), systemImage: "questionmark") { toggleNudge() }
+                Button(showNudge ? "Hide nudge" : (a.open.nudgeUsed || a.testLost ? "Nudge" : a.testing ? "Nudge, ends test" : "Nudge, ½ time"), systemImage: "questionmark") { toggleNudge() }
             }
             .buttonStyle(LineButton())
 
@@ -308,8 +325,12 @@ struct UnlockView: View {
             AnswerPadView(problem: a.problem,
                           thinkSeconds: a.problem.level.thinkSeconds,
                           triesLeft: MathEngine.attemptsAllowed(for: a.problem) - a.open.wrongTries,
-                          onSubmit: { submitted(right: $0) })
+                          onSubmit: { submitted(right: $0, said: $1) })
                 .id(a.problem.id)
+
+            Button("I'm stuck, show me how", action: showMe)
+                .font(.headline).foregroundStyle(Ink.soft).frame(maxWidth: .infinity, minHeight: 44)
+                .accessibilityHint("Counts as a miss. You'll get another one like it soon.")
         }
         .padding(.horizontal, 20)
         .padding(.top, 20)
@@ -320,7 +341,7 @@ struct UnlockView: View {
     /// What a solve is worth before today's taper and limit.
     private func pay(_ subject: MathSubject, _ level: MathLevel) -> Int {
         Int(Double(rewards.seconds(for: subject, level: level))
-            * RewardSettings.share(level: level, highest: progress.highestEver(for: subject)))
+            * RewardSettings.share(level: level, highest: progress.payLevel(for: subject)))
     }
 
     /// Hard means hard: a subject you've never touched has Basic as its top level.
@@ -334,7 +355,12 @@ struct UnlockView: View {
             && progress.canTest(subject, on: ScreenTimeManager.dayKey(AppClock.shared.now))
         let level = testing ? level : min(level, progress.highestUnlocked(for: subject))
         fileIfNeeded()
-        let (problem, open) = engine.current(subject: subject, level: level)
+        var (problem, open) = engine.current(subject: subject, level: level)
+        // A test can't start on a problem that's already been missed or nudged.
+        if testing, open.nudgeUsed || open.wrongTries > 0 {
+            engine.close(problem)
+            (problem, open) = engine.current(subject: subject, level: level)
+        }
         attempt   = Attempt(problem: problem, open: open, testing: testing)
         testNote  = nil
         showNudge = open.nudgeUsed
@@ -356,26 +382,51 @@ struct UnlockView: View {
             a.open.nudgeUsed = true
             attempt = a
             engine.update(a.open)
+            loseTest()
         }
         withAnimation(.easeOut(duration: 0.2)) { showNudge.toggle() }
     }
 
-    private func submitted(right: Bool) {
-        guard phase == .solving, var a = attempt else { return }
-        if right { finish(a); return }
-
-        a.open.wrongTries += 1
+    /// Ends a test that can't be passed any more, right when it happens.
+    private func loseTest() {
+        guard var a = attempt, a.testing, !a.testLost else { return }
+        test(a, clean: false)
+        a.testLost = true
         attempt = a
-        if a.open.wrongTries < MathEngine.attemptsAllowed(for: a.problem) {
-            engine.update(a.open)          // saved, so leaving doesn't restore the try
-            return
-        }
+        if let testNote { AccessibilityNotification.Announcement(testNote).post() }
+    }
+
+    /// Stuck people used to have to type two wrong answers to see how it's done.
+    private func showMe() {
+        guard phase == .solving, var a = attempt else { return }
+        a.gaveUp = true
+        attempt = a
+        miss(a)
+    }
+
+    private func miss(_ a: Attempt) {
         engine.close(a.problem)
         engine.learn(a.problem, outcome: .missed)
         streaks.record(cleanFirstTry: false)
         progress.recordFailedAttempt(subject: a.problem.subject)
-        if a.testing { test(a, clean: false) }
+        loseTest()
+        AccessibilityNotification.Announcement("The answer is \(MathNotation.spoken(a.problem.answerDisplay)). Here's how it works.").post()
         withAnimation(.easeOut(duration: 0.2)) { phase = .missed }
+    }
+
+    private func submitted(right: Bool, said: String) {
+        guard phase == .solving, var a = attempt else { return }
+        if right { finish(a); return }
+
+        a.open.wrongTries += 1
+        a.said = said
+        attempt = a
+        if a.open.wrongTries < MathEngine.attemptsAllowed(for: a.problem) {
+            engine.update(a.open)          // saved, so leaving doesn't restore the try
+            loseTest()
+            return
+        }
+        miss(a)
     }
 
     private func finish(_ a: Attempt) {
@@ -386,8 +437,10 @@ struct UnlockView: View {
         let clean = a.firstTry && !a.open.nudgeUsed
         streaks.record(cleanFirstTry: clean)
         earned = diet.earn(worth, clean: clean && countsInOvertime(p.subject, p.level))
-        progress.recordSolve(level: p.level, subject: p.subject, firstTry: a.firstTry)
-        if a.testing { test(a, clean: clean) }
+        // One meaning of "first try" everywhere: right the first time, no nudge.
+        progress.recordSolve(level: p.level, subject: p.subject, firstTry: clean)
+        if a.testing, !a.testLost { test(a, clean: clean) }
+        AccessibilityNotification.Announcement("Correct.").post()
         withAnimation(.easeOut(duration: 0.2)) { phase = .solved }
     }
 
@@ -521,7 +574,7 @@ struct ClockHeader: View {
             HStack {
                 Text("Overtime").font(.padHeading)
                 Spacer()
-                Text("\(diet.today.overtime / 60) of \(DietPlan.overtimeMinutes) min").font(.headline).foregroundStyle(Ink.mark)
+                Text("\(min(diet.today.overtime / 60, DietPlan.overtimeMinutes)) of \(DietPlan.overtimeMinutes) min").font(.headline).foregroundStyle(Ink.mark)
             }
             Text("If you really need more. Your hardest level only (Advanced or Expert), right on the first try, no nudge. It pays a quarter of the usual time.")
                 .foregroundStyle(Ink.soft)
@@ -680,7 +733,7 @@ struct SolvedView: View {
                     .padding(.horizontal, 6).background(Ink.mark, in: .rect(cornerRadius: 6))
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Correct. The answer is \(problem.answerDisplay)")
+            .accessibilityLabel("Correct. The answer is \(MathNotation.spoken(problem.answerDisplay))")
 
             VStack(alignment: .leading, spacing: 4) {
                 Heading(picked == nil ? "What made that work?" : (picked == problem.idea ? "Exactly." : "Not quite. It was this:"))
@@ -706,6 +759,7 @@ struct SolvedView: View {
 
             if picked != nil {
                 StepsView(problem: problem)
+                LearnLink(problem: problem)
                 Rule()
                 if !screenTime.isAuthorized || !screenTime.hasSelection {
                     Text("Nothing's blocked yet, so there's nothing to unlock. You can pick apps in Settings.").foregroundStyle(Ink.soft)
@@ -740,6 +794,9 @@ struct SolvedView: View {
 
 struct MissedView: View {
     let problem: MathProblem
+    var said: String? = nil
+    var gaveUp = false
+    var testNote: String? = nil
     let another: () -> Void
     let done: () -> Void
 
@@ -750,14 +807,18 @@ struct MissedView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Missed it. The answer is").font(.headline).foregroundStyle(Ink.red)
+                Text(gaveUp ? "Here's how it goes. The answer is" : "Missed it. The answer is")
+                    .font(.headline).foregroundStyle(gaveUp ? Ink.soft : Ink.red)
                 MathText(problem.answerDisplay, size: 30, weight: .semibold)
+                if let said, !said.isEmpty { MathText("You put \(said)", size: 17, design: .default, color: Ink.soft) }
+                if let testNote { Text(testNote).font(.headline).padding(.top, 6) }
             }
             VStack(alignment: .leading, spacing: 4) {
                 Heading("What makes it work")
                 IdeaView(problem: problem)
             }
             StepsView(problem: problem)
+            LearnLink(problem: problem)
             Text("You'll get another one like this soon, with different numbers.")
                 .font(.subheadline).foregroundStyle(Ink.soft)
             Button(wait > 0 ? "Read it through first (\(wait))" : "Next problem", action: another)
@@ -768,6 +829,24 @@ struct MissedView: View {
         .padding(.horizontal, 20)
         .padding(.top, 24)
         .onReceive(tick) { _ in if wait > 0 { wait -= 1 } }
+    }
+}
+
+/// Straight to the page about this kind of problem, without losing your place.
+struct LearnLink: View {
+    let problem: MathProblem
+    @State private var open = false
+    var body: some View {
+        if let page = LearningTopic.page(for: problem) {
+            Button("Learn more: \(page.name)", systemImage: "book") { open = true }
+                .buttonStyle(LineButton())
+                .sheet(isPresented: $open) {
+                    NavigationStack {
+                        TopicDetailView(topic: page)
+                            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { open = false } } }
+                    }
+                }
+        }
     }
 }
 

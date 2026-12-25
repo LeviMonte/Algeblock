@@ -67,7 +67,10 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     override func eventDidReachThreshold(_ event: DeviceActivityEvent.Name, activity: DeviceActivityName) {
         super.eventDidReachThreshold(event, activity: activity)
         guard activity == activeUseActivity, event == usageThresholdEvent else { return }
-        guard let s = session, s.mode == .activeUse else { return }
+        // No session on file means nothing should be open. That happens when an
+        // unlock from version 1.4 is still running as the app updates.
+        guard let s = session else { applyShields(); return }
+        guard s.mode == .activeUse else { return }
 
         // You can't use an app for ten minutes in the two since the limit was set.
         let elapsed = Date().timeIntervalSince(s.armedAt)
