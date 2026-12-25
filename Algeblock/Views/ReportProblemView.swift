@@ -8,12 +8,15 @@
 
 import SwiftUI
 import MessageUI
+import UIKit
 
 // MARK: - Report Sheet
 
 struct ReportProblemView: View {
     /// Pass the currently active problem when calling from the solving screen.
     var currentProblem: MathProblem? = nil
+    /// Which template and seed made it, so the exact problem can be rebuilt.
+    var reference = ""
 
     @Environment(\.dismiss) private var dismiss
     @State private var userMessage = ""
@@ -23,7 +26,7 @@ struct ReportProblemView: View {
     private let recipient = "Levimonte18@gmail.com"
 
     private var subject: String {
-        guard let p = currentProblem else { return "Algeblock — Problem Report" }
+        guard let p = currentProblem else { return "Algeblock problem report" }
         return "Algeblock Report: \(p.displayPrimary)"
     }
 
@@ -31,16 +34,17 @@ struct ReportProblemView: View {
         var lines: [String] = []
         if let p = currentProblem {
             lines += [
-                "── Problem ──────────────────",
+                "Problem",
                 "Display:   \(p.displayPrimary)",
-                "Answer:    \(p.answerDisplay)",
-                "Technique: \(p.technique)",
+                // ⚠️ No answer or technique here. This draft opens while the
+                // problem is still unsolved, and it used to print both.
+                "Reference: \(reference)",
                 "Subject:   \(p.subject.rawValue)  |  Level: \(p.level.displayName)",
                 "",
             ]
         }
         lines += [
-            "── Report ───────────────────",
+            "What's wrong",
             userMessage.isEmpty ? "(no message)" : userMessage,
         ]
         return lines.joined(separator: "\n")
@@ -51,15 +55,10 @@ struct ReportProblemView: View {
             Form {
                 // ── Problem context (read-only preview) ──────
                 if let p = currentProblem {
-                    Section("Problem Being Reported") {
+                    Section("Problem") {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(p.displayPrimary)
-                                .font(.system(size: 16, design: .serif))
-                            HStack(spacing: 6) {
-                                Chip(p.subject.rawValue)
-                                Chip(p.level.displayName)
-                                Chip(p.technique)
-                            }
+                            MathText(p.displayPrimary, size: 16)
+                            Text("\(p.subject.rawValue), \(p.level.displayName)").font(.footnote).foregroundStyle(Ink.soft)
                         }
                         .padding(.vertical, 4)
                     }
@@ -69,7 +68,7 @@ struct ReportProblemView: View {
                 Section {
                     ZStack(alignment: .topLeading) {
                         if userMessage.isEmpty {
-                            Text("Describe the issue — wrong answer, typo, confusing wording…")
+                            Text("Describe the issue: wrong answer, typo, confusing wording…")
                                 .foregroundStyle(.tertiary)
                                 .font(.subheadline)
                                 .padding(.top, 8).padding(.leading, 4)
@@ -79,7 +78,7 @@ struct ReportProblemView: View {
                             .frame(minHeight: 120)
                     }
                 } header: {
-                    Text("What's Wrong?")
+                    Text("What's wrong?")
                 } footer: {
                     Text("This will open your Mail app with the details pre-filled.")
                 }
@@ -90,29 +89,26 @@ struct ReportProblemView: View {
                         if MFMailComposeViewController.canSendMail() {
                             showComposer = true
                         } else {
-                            // Fallback: mailto: URL
-                            let sub = subject.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-                            let bod = emailBody.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-                            if let url = URL(string: "mailto:\(recipient)?subject=\(sub)&body=\(bod)"),
-                               UIApplication.shared.canOpenURL(url) {
-                                UIApplication.shared.open(url)
-                                dismiss()
-                            } else {
-                                showFallbackAlert = true
+                            // ⚠️ `.urlQueryAllowed` leaves "&" alone, so a report
+                            // containing one was cut off there. Encode everything.
+                            let encode = { (t: String) in t.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "" }
+                            guard let url = URL(string: "mailto:\(recipient)?subject=\(encode(subject))&body=\(encode(emailBody))") else { return }
+                            UIApplication.shared.open(url) { opened in
+                                if opened { dismiss() } else { showFallbackAlert = true }
                             }
                         }
                     } label: {
                         HStack {
                             Spacer()
-                            Label("Open in Mail", systemImage: "envelope.fill")
+                            Text("Open in Mail")
                                 .font(.headline)
                             Spacer()
                         }
                     }
-                    .tint(.indigo)
+                    .tint(Ink.mark)
                 }
             }
-            .navigationTitle("Report a Problem")
+            .navigationTitle("Report a problem")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -124,10 +120,10 @@ struct ReportProblemView: View {
                     dismiss()
                 }
             }
-            .alert("Mail Not Set Up", isPresented: $showFallbackAlert) {
+            .alert("Mail isn't set up", isPresented: $showFallbackAlert) {
                 Button("OK") {}
             } message: {
-                Text("No Mail account is configured on this device. Email \(recipient) directly.")
+                Text("Email \(recipient) instead.")
             }
         }
     }
@@ -165,19 +161,5 @@ private struct MailComposer: UIViewControllerRepresentable {
         ) {
             controller.dismiss(animated: true) { self.onDone() }
         }
-    }
-}
-
-// MARK: - Chip label
-
-private struct Chip: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-    var body: some View {
-        Text(text)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(Color.gray.opacity(0.1), in: Capsule())
     }
 }

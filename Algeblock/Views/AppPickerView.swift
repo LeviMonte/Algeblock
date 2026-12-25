@@ -26,9 +26,7 @@ struct AppPickerView: View {
     /// where removals get held behind the cooldown.
     @State private var draft = FamilyActivitySelection()
 
-    var selectedAppCount: Int    { screenTime.activitySelection.applicationTokens.count }
-    var selectedCatCount: Int    { screenTime.activitySelection.categoryTokens.count }
-    var hasSelection:     Bool   { selectedAppCount > 0 || selectedCatCount > 0 }
+    var hasSelection:     Bool   { screenTime.hasSelection }
 
     var body: some View {
         NavigationStack {
@@ -37,31 +35,16 @@ struct AppPickerView: View {
                 // ── Auth warning ──────────────────────────────
                 if !screenTime.isAuthorized {
                     Section {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Label("Screen Time Permission Needed", systemImage: "lock.shield.fill")
-                                .font(.headline).foregroundStyle(.orange)
-                            Text("This app needs Screen Time permission to actually block apps. Without it, Algeblock can't enforce anything — solving problems is entirely optional until you grant it.")
-                                .font(.caption).foregroundStyle(.secondary)
-                            Button {
-                                isRequestingAuth = true
-                                Task {
-                                    await screenTime.requestAuthorization()
-                                    isRequestingAuth = false
-                                }
-                            } label: {
-                                if isRequestingAuth {
-                                    ProgressView().tint(.white)
-                                } else {
-                                    Text("Grant Permission")
-                                        .font(.subheadline.weight(.semibold))
-                                        .frame(maxWidth: .infinity)
-                                }
+                        Text("Algeblock needs Screen Time permission before it can block anything.")
+                            .foregroundStyle(Ink.red)
+                        Button(isRequestingAuth ? "Asking…" : "Allow Screen Time access") {
+                            isRequestingAuth = true
+                            Task {
+                                await screenTime.requestAuthorization()
+                                isRequestingAuth = false
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.orange)
-                            .disabled(isRequestingAuth)
                         }
-                        .padding(.vertical, 4)
+                        .disabled(isRequestingAuth)
                     }
                 }
 
@@ -69,39 +52,28 @@ struct AppPickerView: View {
                 Section {
                     Button {
                         if screenTime.isAuthorized {
+                            // Seed *before* presenting. Assigning the draft from
+                            // the onChange handler races the picker's own first
+                            // read of the binding.
+                            draft = screenTime.activitySelection
                             showPicker = true
                         } else {
                             showAuthAlert = true
                         }
                     } label: {
                         HStack {
-                            Image(systemName: "plus.circle.fill").foregroundStyle(.indigo)
-                            Text(hasSelection ? "Change Selected Apps & Categories" : "Choose Apps to Block")
+                            Image(systemName: "plus.circle.fill").foregroundStyle(Ink.mark)
+                            Text(hasSelection ? "Change what's blocked" : "Choose what to block")
                         }
                     }
                     .foregroundStyle(.primary)
                 } footer: {
-                    Text("When you open a blocked app, a math problem screen will appear. Solve it to unlock the app.")
+                    Text("Adding takes effect right away. Blocking an app doesn't block its website, so add that under Websites too.")
                 }
 
                 // ── Selection summary ─────────────────────────
-                if selectedAppCount > 0 || selectedCatCount > 0 {
-                    Section("Currently Blocking") {
-                        if selectedAppCount > 0 {
-                            Label(
-                                "\(selectedAppCount) app\(selectedAppCount == 1 ? "" : "s")",
-                                systemImage: "app.fill"
-                            )
-                            .foregroundStyle(.indigo)
-                        }
-                        if selectedCatCount > 0 {
-                            Label(
-                                "\(selectedCatCount) categor\(selectedCatCount == 1 ? "y" : "ies")  (e.g. Social, Games)",
-                                systemImage: "square.grid.2x2.fill"
-                            )
-                            .foregroundStyle(.purple)
-                        }
-                    }
+                if let summary = screenTime.activitySelection.summary {
+                    Section("Currently blocking") { Text(summary) }
 
                     Section {
                         Button(role: .destructive) {
@@ -111,10 +83,10 @@ struct AppPickerView: View {
                                 showGatedNotice = true
                             }
                         } label: {
-                            Label("Remove All Blocks", systemImage: "xmark.circle.fill")
+                            Text("Remove all blocks")
                         }
                     } footer: {
-                        Text("Unblocking takes \(Int(ScreenTimeManager.shrinkCooldown / 60)) minutes to take effect, or \(ScreenTimeManager.shrinkSolveQuota) solved problems. Adding blocks is always instant.")
+                        Text("Removing takes a day. Adding is instant.")
                     }
                 }
 
@@ -124,20 +96,21 @@ struct AppPickerView: View {
                 }
 
                 // ── How it works ──────────────────────────────
-                Section("How it Works") {
+                Section("How it works") {
                     VStack(alignment: .leading, spacing: 8) {
-                        InfoRow(icon: "hand.tap.fill", color: .indigo,
-                                text: "You open Instagram → a math problem screen appears immediately.")
-                        InfoRow(icon: "function",      color: .purple,
-                                text: "Solve the problem → the app opens and your earned time starts.")
-                        InfoRow(icon: "timer",         color: .green,
-                                text: "Time runs out → the block re-activates automatically.")
+                        InfoRow(icon: "hand.tap.fill", color: Ink.mark,
+                                text: "Open a blocked app and you'll see the block screen instead.")
+                        InfoRow(icon: "function",      color: Ink.mark,
+                                text: "Solve a problem, then choose whether to unlock.")
+                        InfoRow(icon: "timer",         color: Ink.mark,
+                                text: "When the time's up, everything locks again by itself.")
                     }
                     .padding(.vertical, 4)
                 }
             }
-            .navigationTitle("Blocked Apps")
+            .navigationTitle("Blocked apps")
             .navigationBarTitleDisplayMode(.inline)
+            .onPaper()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
@@ -146,26 +119,22 @@ struct AppPickerView: View {
             }
             .familyActivityPicker(isPresented: $showPicker, selection: $draft)
             .onChange(of: showPicker) { _, isShowing in
-                if isShowing {
-                    // Seed the draft from what's actually enforced each time the
-                    // picker opens, so a previously-gated edit isn't inherited.
-                    draft = screenTime.activitySelection
-                } else {
-                    // Picker dismissed — submit the draft for gating.
-                    if screenTime.requestSelectionChange(draft) == .gated {
-                        showGatedNotice = true
-                    }
+                // Picker dismissed — submit the draft for gating. (Seeding
+                // happens in the button action, before presentation.)
+                guard !isShowing else { return }
+                if screenTime.requestSelectionChange(draft) == .gated {
+                    showGatedNotice = true
                 }
             }
-            .alert("Permission Required", isPresented: $showAuthAlert) {
+            .alert("Permission needed", isPresented: $showAuthAlert) {
                 Button("OK") {}
             } message: {
-                Text("Grant Screen Time permission first (see the yellow section above).")
+                Text("Allow Screen Time access first, at the top of this screen.")
             }
-            .alert("Unblocking Is Delayed", isPresented: $showGatedNotice) {
+            .alert("Unblocking takes a day", isPresented: $showGatedNotice) {
                 Button("OK") {}
             } message: {
-                Text("Adding blocks happens instantly, but removing them waits \(Int(ScreenTimeManager.shrinkCooldown / 60)) minutes — or \(ScreenTimeManager.shrinkSolveQuota) solved problems, whichever comes first. That's the point: it stops a moment of temptation from undoing your setup. Your request is saved below.")
+                Text("Come back in 24 hours to confirm. You'll have three hours to do it before the request expires.")
             }
         }
     }
@@ -185,20 +154,15 @@ private struct PendingChangeSection: View {
     var body: some View {
         Section {
             if let proposed = screenTime.pendingChange?.proposed {
-                let apps = proposed.applicationTokens.count
-                let cats = proposed.categoryTokens.count
-
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Unblock request pending")
                             .fontWeight(.semibold)
-                        Text(apps == 0 && cats == 0
-                             ? "Will remove all blocks"
-                             : "Will reduce to \(apps) app\(apps == 1 ? "" : "s"), \(cats) categor\(cats == 1 ? "y" : "ies")")
-                            .font(.caption).foregroundStyle(.secondary)
+                        Text(proposed.summary.map { "Will leave \($0) blocked" } ?? "Will remove all blocks")
+                            .font(.caption).foregroundStyle(Ink.soft)
                     }
                 } icon: {
-                    Image(systemName: "hourglass").foregroundStyle(.orange)
+                    Image(systemName: "hourglass").foregroundStyle(Ink.red)
                 }
             }
 
@@ -206,30 +170,24 @@ private struct PendingChangeSection: View {
                 Button {
                     screenTime.commitPendingChange()
                 } label: {
-                    Label("Apply Now", systemImage: "checkmark.circle.fill")
+                    Text("Apply now")
                         .fontWeight(.semibold)
                 }
-                .foregroundStyle(.green)
+                .foregroundStyle(Ink.green)
             } else {
                 HStack {
                     Label("Wait", systemImage: "clock")
                     Spacer()
                     Text(countdownText)
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-                HStack {
-                    Label("Or solve", systemImage: "function")
-                    Spacer()
-                    Text("\(screenTime.pendingChangeSolvesRemaining) more")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Ink.soft)
                 }
             }
 
             Button(role: .destructive) {
                 screenTime.cancelPendingChange()
             } label: {
-                Label("Cancel Request", systemImage: "xmark")
+                Text("Cancel request")
             }
         } header: {
             Text("Pending")
@@ -244,7 +202,7 @@ private struct PendingChangeSection: View {
         // this view each second.
         _ = now
         let secs = screenTime.pendingChangeSecondsRemaining
-        return String(format: "%d:%02d", secs / 60, secs % 60)
+        return String(format: "%d:%02d:%02d", secs / 3600, secs / 60 % 60, secs % 60)
     }
 }
 
@@ -263,7 +221,7 @@ private struct InfoRow: View {
                 .frame(width: 22)
             Text(text)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Ink.soft)
         }
     }
 }

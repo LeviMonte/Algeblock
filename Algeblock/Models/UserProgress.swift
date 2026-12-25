@@ -34,8 +34,51 @@ class UserProgress: ObservableObject {
     @Published var totalFirstTryCorrect: Int {
         didSet { UserDefaults.standard.set(totalFirstTryCorrect, forKey: Keys.totalFirstTryCorrect) }
     }
+
+    /// Problems *attempted* to a conclusion — solved or failed.
+    ///
+    /// ⚠️ This is the denominator for the first-try rate. It used to be
+    /// `totalSolved`, which only ever counted problems the user got right, so a
+    /// failed problem was invisible to the statistic: solve one first-try, then
+    /// fail twenty, and the Progress tab still read "100% First-Try Rate".
+    @Published var totalAttempted: Int {
+        didSet { UserDefaults.standard.set(totalAttempted, forKey: Keys.totalAttempted) }
+    }
     @Published var totalTimeEarned: TimeInterval {
         didSet { UserDefaults.standard.set(totalTimeEarned, forKey: Keys.totalTimeEarned) }
+    }
+
+    /// Time earned since midnight, and the day it belongs to.
+    ///
+    /// Kept as a pair so the roll-over is explicit: if `earnedDay` isn't today,
+    /// `earnedTodaySeconds` reads 0 without anything having to run at midnight.
+    @Published private var timeEarnedToday: TimeInterval {
+        didSet { UserDefaults.standard.set(timeEarnedToday, forKey: Keys.timeEarnedToday) }
+    }
+    @Published private var earnedDay: Date? {
+        didSet { UserDefaults.standard.set(earnedDay, forKey: Keys.earnedDay) }
+    }
+
+    /// Whether a problem has been solved today — drives the day-status popover.
+    var solvedToday: Bool {
+        guard let last = lastSolveDate else { return false }
+        return Calendar.current.isDateInToday(last)
+    }
+
+    /// The day streak as it stands now.
+    ///
+    /// ⚠️ `dailyStreakDays` only changes when something is solved, so after a week
+    /// off, Progress still showed the old streak as if it were alive.
+    var currentDayStreak: Int {
+        guard let last = lastSolveDate else { return 0 }
+        let cal = Calendar.current
+        return cal.isDateInToday(last) || cal.isDateInYesterday(last) ? dailyStreakDays : 0
+    }
+
+    /// Time earned today. Zero on a new day, with no midnight timer involved.
+    var earnedTodaySeconds: Int {
+        guard let day = earnedDay, Calendar.current.isDateInToday(day) else { return 0 }
+        return max(0, Int(timeEarnedToday))
     }
 
     // Per-subject solve counts
@@ -44,6 +87,12 @@ class UserProgress: ObservableObject {
     }
     @Published var firstTryPerSubject: [String: Int] {
         didSet { UserDefaults.standard.set(firstTryPerSubject, forKey: Keys.firstTryPerSubject) }
+    }
+
+    /// Per-subject attempts — the per-subject denominator, same reasoning as
+    /// `totalAttempted`.
+    @Published var attemptedPerSubject: [String: Int] {
+        didSet { UserDefaults.standard.set(attemptedPerSubject, forKey: Keys.attemptedPerSubject) }
     }
 
     /// Per-subject **per-difficulty** solve counts, keyed "<subject>|<levelRawValue>".
@@ -92,6 +141,50 @@ class UserProgress: ObservableObject {
     func isUnlocked(_ level: MathLevel, for subject: MathSubject) -> Bool {
         guard let gate = Self.gate(for: level) else { return true }   // Basic
         return solved(gate.prerequisite, for: subject) >= gate.required
+            || (tested[subject.rawValue] ?? 0) >= level.rawValue
+    }
+
+    /// The highest level ever opened, which resetting doesn't forget. Without it,
+    /// "Reset all progress" turned Basic back into top pay.
+    func highestEver(for subject: MathSubject) -> MathLevel {
+        let key = "mg_highestEver", d = UserDefaults.standard
+        var all = d.dictionary(forKey: key) as? [String: Int] ?? [:]
+        let now = highestUnlocked(for: subject)
+        if now.rawValue > all[subject.rawValue] ?? 0 { all[subject.rawValue] = now.rawValue; d.set(all, forKey: key) }
+        return MathLevel(rawValue: all[subject.rawValue] ?? now.rawValue) ?? now
+    }
+
+    // MARK: - Testing in
+
+    /// Someone in AP Physics shouldn't have to do 23 warm-ups first. Two in a row
+    /// at the next level, first try and without a nudge, opens it.
+    static let testLength = 2
+
+    @Published private(set) var tested: [String: Int] = UserDefaults.standard.dictionary(forKey: Keys.tested) as? [String: Int] ?? [:]
+    @Published private(set) var testRun: [String: Int] = UserDefaults.standard.dictionary(forKey: Keys.testRun) as? [String: Int] ?? [:]
+    @Published private var testMissed: [String: String] = UserDefaults.standard.dictionary(forKey: Keys.testMissed) as? [String: String] ?? [:]
+
+    /// The level a test would open, or nil if everything is open already.
+    func nextToTest(for subject: MathSubject) -> MathLevel? {
+        MathLevel(rawValue: highestUnlocked(for: subject).rawValue + 1)
+    }
+    /// One miss ends it for the day, so guessing isn't a way in.
+    func canTest(_ subject: MathSubject, on day: String) -> Bool { testMissed[subject.rawValue] != day }
+
+    /// Returns true if this one opened the level.
+    @discardableResult
+    func recordTest(_ level: MathLevel, subject: MathSubject, clean: Bool, on day: String) -> Bool {
+        let key = subject.rawValue
+        defer {
+            let d = UserDefaults.standard
+            d.set(tested, forKey: Keys.tested); d.set(testRun, forKey: Keys.testRun); d.set(testMissed, forKey: Keys.testMissed)
+        }
+        guard clean else { testRun[key] = nil; testMissed[key] = day; return false }
+        testRun[key, default: 0] += 1
+        guard testRun[key]! >= Self.testLength else { return false }
+        testRun[key] = nil
+        tested[key] = max(tested[key] ?? 0, level.rawValue)
+        return true
     }
 
     /// How many more solves **at the prerequisite level** are needed to unlock
@@ -161,9 +254,12 @@ class UserProgress: ObservableObject {
         return min(Double(xp - base) / Double(range), 1.0)
     }
 
-    var firstTryAccuracy: Double {
-        guard totalSolved > 0 else { return 0 }
-        return Double(totalFirstTryCorrect) / Double(totalSolved)
+    /// Share of attempted problems solved correctly on the first try.
+    /// `nil` when nothing has been attempted yet — the UI shows "—" rather than
+    /// inventing a 0% or 100% for a user who hasn't answered anything.
+    var firstTryAccuracy: Double? {
+        guard totalAttempted > 0 else { return nil }
+        return Double(totalFirstTryCorrect) / Double(totalAttempted)
     }
 
     // MARK: - Init
@@ -173,6 +269,7 @@ class UserProgress: ObservableObject {
 
         solvedPerSubject      = d.dictionary(forKey: Keys.solvedPerSubject)      as? [String: Int] ?? [:]
         firstTryPerSubject    = d.dictionary(forKey: Keys.firstTryPerSubject)    as? [String: Int] ?? [:]
+        attemptedPerSubject   = d.dictionary(forKey: Keys.attemptedPerSubject)   as? [String: Int] ?? [:]
         solvedPerSubjectLevel = d.dictionary(forKey: Keys.solvedPerSubjectLevel) as? [String: Int] ?? [:]
 
         let levelRaw = d.integer(forKey: Keys.currentLevel)
@@ -184,9 +281,13 @@ class UserProgress: ObservableObject {
         lastSolveDate        = d.object(forKey: Keys.lastSolveDate) as? Date
         totalSolved          = d.integer(forKey: Keys.totalSolved)
         totalFirstTryCorrect = d.integer(forKey: Keys.totalFirstTryCorrect)
+        totalAttempted       = d.integer(forKey: Keys.totalAttempted)
         totalTimeEarned      = d.double(forKey: Keys.totalTimeEarned)
+        timeEarnedToday      = d.double(forKey: Keys.timeEarnedToday)
+        earnedDay            = d.object(forKey: Keys.earnedDay) as? Date
 
         migrateToPerLevelGatingIfNeeded()
+        seedAttemptCountsIfNeeded()
     }
 
     /// One-time migration off the old total-solves unlock model.
@@ -202,6 +303,23 @@ class UserProgress: ObservableObject {
         d.set(true, forKey: Keys.perLevelGatingMigrated)
     }
 
+    /// Attempts weren't recorded before this build, so existing users have no
+    /// history to convert. Seeding the attempt counts from the solve counts is
+    /// the best available lower bound: the rate reads exactly as it did before,
+    /// and every failure from here on pulls it down honestly. Without this the
+    /// denominator would start at zero and the stat would read "—" for someone
+    /// with hundreds of solves.
+    private func seedAttemptCountsIfNeeded() {
+        let d = UserDefaults.standard
+        guard !d.bool(forKey: Keys.attemptSeedMigrated) else { return }
+        if totalAttempted < totalSolved { totalAttempted = totalSolved }
+        for (subject, solves) in solvedPerSubject
+        where attemptedPerSubject[subject, default: 0] < solves {
+            attemptedPerSubject[subject] = solves
+        }
+        d.set(true, forKey: Keys.attemptSeedMigrated)
+    }
+
     // MARK: - Update
 
     func recordSolve(level: MathLevel, subject: MathSubject = .integrals, firstTry: Bool) {
@@ -209,6 +327,8 @@ class UserProgress: ObservableObject {
         solvedPerSubjectLevel[Self.key(subject, level), default: 0] += 1
         if firstTry { firstTryPerSubject[subject.rawValue, default: 0] += 1 }
 
+        attemptedPerSubject[subject.rawValue, default: 0] += 1
+        totalAttempted += 1
         totalSolved += 1
         if firstTry {
             totalFirstTryCorrect += 1
@@ -260,13 +380,41 @@ class UserProgress: ObservableObject {
         }
     }
 
-    func recordTimeEarned(_ seconds: Int) { totalTimeEarned += TimeInterval(seconds) }
+    /// A problem the user took on and did not solve.
+    ///
+    /// Counts toward the attempt total (and so drags the first-try rate down,
+    /// which is the whole point) but deliberately touches nothing else: no XP,
+    /// no solve counts, and therefore no progress toward unlocking a level.
+    func recordFailedAttempt(subject: MathSubject = .integrals) {
+        attemptedPerSubject[subject.rawValue, default: 0] += 1
+        totalAttempted += 1
+        currentStreak = 0
+    }
+
+    func recordTimeEarned(_ seconds: Int) {
+        guard seconds > 0 else { return }
+        totalTimeEarned += TimeInterval(seconds)
+
+        // Start a fresh daily total the first time anything is earned on a new day.
+        let today = Calendar.current.startOfDay(for: Date())
+        if let day = earnedDay, Calendar.current.isDateInToday(day) {
+            timeEarnedToday += TimeInterval(seconds)
+        } else {
+            timeEarnedToday = TimeInterval(seconds)
+        }
+        earnedDay = today
+    }
     func resetStreak() { currentStreak = 0 }
 
     func resetAll() {
+        tested = [:]; testRun = [:]; testMissed = [:]
+        for k in [Keys.tested, Keys.testRun, Keys.testMissed] { UserDefaults.standard.removeObject(forKey: k) }
         totalSolved           = 0
         totalFirstTryCorrect  = 0
+        totalAttempted        = 0
         totalTimeEarned       = 0
+        timeEarnedToday       = 0
+        earnedDay             = nil
         xp                    = 0
         currentLevel          = .basic
         currentStreak         = 0
@@ -274,8 +422,10 @@ class UserProgress: ObservableObject {
         dailyStreakDays       = 0
         lastSolveDate         = nil
         UserDefaults.standard.removeObject(forKey: Keys.lastSolveDate)
+        UserDefaults.standard.removeObject(forKey: Keys.earnedDay)
         solvedPerSubject      = [:]
         firstTryPerSubject    = [:]
+        attemptedPerSubject   = [:]
         solvedPerSubjectLevel = [:]
     }
 
@@ -283,9 +433,11 @@ class UserProgress: ObservableObject {
 
     func solved(for subject: MathSubject) -> Int  { solvedPerSubject[subject.rawValue] ?? 0 }
     func firstTry(for subject: MathSubject) -> Int { firstTryPerSubject[subject.rawValue] ?? 0 }
-    func accuracy(for subject: MathSubject) -> Double {
-        let s = solved(for: subject); guard s > 0 else { return 0 }
-        return Double(firstTry(for: subject)) / Double(s)
+    func attempted(for subject: MathSubject) -> Int { attemptedPerSubject[subject.rawValue] ?? 0 }
+
+    func accuracy(for subject: MathSubject) -> Double? {
+        let a = attempted(for: subject); guard a > 0 else { return nil }
+        return Double(firstTry(for: subject)) / Double(a)
     }
 
     private static func key(_ subject: MathSubject, _ level: MathLevel) -> String {
@@ -295,6 +447,9 @@ class UserProgress: ObservableObject {
     // MARK: - Keys
 
     private enum Keys {
+        static let tested                 = "mg_testedLevels"
+        static let testRun                = "mg_testRun"
+        static let testMissed             = "mg_testMissed"
         static let currentLevel           = "mg_currentLevel"
         static let xp                     = "mg_xp"
         static let currentStreak          = "mg_currentStreak"
@@ -303,9 +458,14 @@ class UserProgress: ObservableObject {
         static let lastSolveDate          = "mg_lastSolveDate"
         static let totalSolved            = "mg_totalSolved"
         static let totalFirstTryCorrect   = "mg_totalFirstTryCorrect"
+        static let totalAttempted         = "mg_totalAttempted"
         static let totalTimeEarned        = "mg_totalTimeEarned"
+        static let timeEarnedToday        = "mg_timeEarnedToday"
+        static let earnedDay              = "mg_earnedDay"
         static let solvedPerSubject       = "mg_solvedPerSubject"
         static let firstTryPerSubject     = "mg_firstTryPerSubject"
+        static let attemptedPerSubject    = "mg_attemptedPerSubject"
+        static let attemptSeedMigrated    = "mg_attemptSeedMigrated"
         static let solvedPerSubjectLevel  = "mg_solvedPerSubjectLevel"
         static let perLevelGatingMigrated = "mg_perLevelGatingMigrated"
 

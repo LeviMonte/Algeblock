@@ -2,237 +2,146 @@
 //  OnboardingView.swift
 //  Algeblock
 //
-//  Last page lets the user grant Screen Time permission and pick which
-//  apps/categories to block, right on first launch — no digging through
-//  Settings later required.
+//  First launch, and a shorter version for people updating to 1.5.
 //
 
 import SwiftUI
 import FamilyControls
 
 struct OnboardingView: View {
+    /// True when someone already uses the app and only needs to hear what changed.
+    var isUpdate = false
     let onDismiss: () -> Void
 
     @EnvironmentObject var screenTime: ScreenTimeManager
+    @EnvironmentObject var diet: ScreenDiet
 
-    @State private var page = 0
-    @State private var showPicker       = false
-    @State private var isRequestingAuth = false
-    @State private var draftSelection   = FamilyActivitySelection()
+    @State private var step = 0
+    @State private var minutes = 60
+    @State private var goal = 25
+    @State private var cut = 10
+    @State private var showPicker = false
+    @State private var asking = false
+    @State private var draft = FamilyActivitySelection()
 
-    private struct PageData {
-        let icon: String
-        let title: String
-        let body: String
-        let accent: Color
-    }
-
-    private let pages: [PageData] = [
-        PageData(
-            icon: "🧮",
-            title: "Welcome to Algeblock",
-            body: "No math, no scroll. Solve problems to earn screen time — the harder the math, the more time you unlock.",
-            accent: .indigo
-        ),
-        PageData(
-            icon: "⏱",
-            title: "Earn Time, Build Streaks",
-            body: "Each correct first-try answer builds your streak and multiplies your reward. Risk it all with Double-or-Nothing for 2× time.",
-            accent: .orange
-        ),
-        PageData(
-            icon: "📚",
-            title: "Five Subjects",
-            body: "Integrals, Derivatives, Algebra, SAT Math, and Physics — each with four difficulty levels to unlock. Study first in the Learn tab.",
-            accent: .purple
-        ),
-    ]
-
-    /// Total tab count = static intro pages + the final setup page.
-    private var pageCount: Int { pages.count + 1 }
-    private var isSetupPage: Bool { page == pages.count }
-    private var accentForCurrentPage: Color { isSetupPage ? .indigo : pages[page].accent }
+    private var steps: Int { isUpdate ? 2 : 3 }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            // Background gradient that shifts with page
-            LinearGradient(
-                colors: [accentForCurrentPage.opacity(0.08), Color.clear],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .ignoresSafeArea()
-            .animation(.easeInOut(duration: 0.4), value: page)
-
-            // Page content
-            TabView(selection: $page) {
-                ForEach(pages.indices, id: \.self) { i in
-                    pageSlide(pages[i]).tag(i)
-                }
-                setupSlide.tag(pages.count)
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-
-            // Controls overlay
-            VStack(spacing: 24) {
-                // Dot indicators
-                HStack(spacing: 8) {
-                    ForEach(0..<pageCount, id: \.self) { i in
-                        Capsule()
-                            .fill(i == page ? accentForCurrentPage : Color.gray.opacity(0.3))
-                            .frame(width: i == page ? 28 : 8, height: 8)
-                            .animation(.spring(response: 0.3), value: page)
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    switch step {
+                    case 0: intro
+                    case 1: limit
+                    default: setup
                     }
                 }
-
-                if page < pageCount - 1 {
-                    Button("Continue") {
-                        withAnimation(.spring(response: 0.4)) { page += 1 }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(accentForCurrentPage)
-                    .controlSize(.large)
-                    .animation(.easeInOut(duration: 0.2), value: page)
-                } else {
-                    Button("Get Started") { onDismiss() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(accentForCurrentPage)
-                        .controlSize(.large)
-                }
+                .frame(maxWidth: 560, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .padding(24)
+                .padding(.top, 40)
             }
-            .padding(.bottom, 56)
+            .id(step)
+            footer.padding(24).frame(maxWidth: 560)
         }
-        // Same indirection as AppPickerView: the picker edits a local draft, and
-        // the result goes through requestSelectionChange rather than writing the
-        // enforced selection directly. During onboarding the selection starts
-        // empty, so every change here is additive and applies instantly.
-        .familyActivityPicker(isPresented: $showPicker, selection: $draftSelection)
-        .onChange(of: showPicker) { _, isShowing in
-            if isShowing {
-                draftSelection = screenTime.activitySelection
+        .background(Ink.paper.ignoresSafeArea())
+        .tint(Ink.mark)
+        .familyActivityPicker(isPresented: $showPicker, selection: $draft)
+        .onChange(of: showPicker) { _, showing in
+            if !showing { screenTime.requestSelectionChange(draft) }
+        }
+    }
+
+    private var footer: some View {
+        VStack(spacing: 14) {
+            Button(step < steps - 1 ? "Continue" : (isUpdate ? "Start" : "Solve your first problem")) {
+                if step == 1 { diet.choose(startMinutes: minutes, goal: goal, weeklyCut: cut) }
+                if step < steps - 1 { withAnimation { step += 1 } } else { onDismiss() }
+            }
+            .buttonStyle(SolidButton())
+            Text("\(step + 1) of \(steps)").font(.footnote).foregroundStyle(Ink.soft)
+        }
+    }
+
+    // MARK: Pages
+
+    private var intro: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            Buddy(mood: .happy, size: 120)
+            title(isUpdate ? "Algeblock works differently now" : "Solve first. Then decide if you still want your phone.")
+            if isUpdate {
+                line("New problems", "200,000 of them, all doable without a calculator. You'll never get the same one twice.")
+                line("You find the method", "Problems no longer say which technique to use. After each one, you'll see what made it work.")
+                line("Your own limits", "Set a daily goal, overall or for one app. It gets there a little every week.")
+                line("Gym, study and meals", "Modes that keep the distracting stuff locked and don't use your minutes.")
             } else {
-                screenTime.requestSelectionChange(draftSelection)
+                line("1", "Open a blocked app and you'll be sent here to solve a problem.")
+                line("2", "Get it right, and you've earned some time. You choose whether to use it.")
+                line("3", "Miss it, and you'll see why it works. A new one like it comes back later.")
             }
         }
     }
 
-    @ViewBuilder
-    private func pageSlide(_ pg: PageData) -> some View {
-        VStack(spacing: 32) {
-            Spacer()
-
-            Text(pg.icon)
-                .font(.system(size: 90))
-                .shadow(color: pg.accent.opacity(0.2), radius: 20)
-
-            VStack(spacing: 16) {
-                Text(pg.title)
-                    .font(.largeTitle.weight(.bold))
-                    .multilineTextAlignment(.center)
-
-                Text(pg.body)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 36)
-                    .fixedSize(horizontal: false, vertical: true)
+    private var limit: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            title("How much phone do you want?")
+            VStack(spacing: 22) {
+                MinutesSwipe(title: "Right now", minutes: $minutes, range: 10...240)
+                MinutesSwipe(title: "Where I want to end up", minutes: $goal, range: 0...240)
             }
-
-            Spacer()
-            Spacer()  // extra space so bottom controls don't overlap
+            .onChange(of: minutes) { goal = min(goal, minutes) }
+            .onChange(of: goal) { minutes = max(goal, minutes) }
+            Picker("How fast", selection: $cut) {
+                Text("Easy").tag(5); Text("Steady").tag(10); Text("Fast").tag(15)
+            }
+            .pickerStyle(.segmented)
+            Text("\(arrival) Lower it whenever you want. Raising it takes a day to kick in. Only apps you block use up these minutes, so leave out anything you truly need.")
+                .foregroundStyle(Ink.soft)
         }
-        .padding()
     }
 
-    // MARK: - Setup Page (Screen Time permission + app picker)
+    private var arrival: String {
+        let p = DietPlan(startMinutes: minutes, weeklyCut: cut, floorMinutes: goal, startDay: Date())
+        guard let w = p.weeksToGoal, w > 0 else { return "You'll stay at \(minutes)." }
+        return "You'll be at \(goal) in \(w) week\(w == 1 ? "" : "s")."
+    }
 
-    private var selectedAppCount: Int { screenTime.activitySelection.applicationTokens.count }
-    private var selectedCatCount: Int { screenTime.activitySelection.categoryTokens.count }
-    private var hasSelection:     Bool { selectedAppCount > 0 || selectedCatCount > 0 }
-
-    private var setupSlide: some View {
-        VStack(spacing: 28) {
-            Spacer(minLength: 12)
-
-            Text("🔒")
-                .font(.system(size: 80))
-                .shadow(color: Color.indigo.opacity(0.2), radius: 20)
-
-            VStack(spacing: 12) {
-                Text("Choose What to Block")
-                    .font(.largeTitle.weight(.bold))
-                    .multilineTextAlignment(.center)
-
-                Text("Pick the apps or categories you want gated behind math problems. You can change this anytime in Settings.")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 36)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            VStack(spacing: 14) {
-                if !screenTime.isAuthorized {
-                    Button {
-                        isRequestingAuth = true
-                        Task {
-                            await screenTime.requestAuthorization()
-                            isRequestingAuth = false
-                        }
-                    } label: {
-                        HStack {
-                            if isRequestingAuth {
-                                ProgressView().tint(.white)
-                            } else {
-                                Label("Grant Screen Time Permission", systemImage: "lock.shield.fill")
-                                    .font(.subheadline.weight(.semibold))
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.indigo)
-                    .controlSize(.large)
-                    .disabled(isRequestingAuth)
-                } else {
-                    Button {
-                        showPicker = true
-                    } label: {
-                        Label(
-                            hasSelection ? "Change Selected Apps & Categories" : "Choose Apps to Block",
-                            systemImage: "plus.circle.fill"
-                        )
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.indigo)
-                    .controlSize(.large)
-
-                    if hasSelection {
-                        HStack(spacing: 12) {
-                            if selectedAppCount > 0 {
-                                Label("\(selectedAppCount) app\(selectedAppCount == 1 ? "" : "s")", systemImage: "app.fill")
-                                    .foregroundStyle(.indigo)
-                            }
-                            if selectedCatCount > 0 {
-                                Label("\(selectedCatCount) categor\(selectedCatCount == 1 ? "y" : "ies")", systemImage: "square.grid.2x2.fill")
-                                    .foregroundStyle(.purple)
-                            }
-                        }
-                        .font(.caption.weight(.medium))
-                    } else {
-                        Text("Nothing selected yet — you can also do this later from Settings.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+    private var setup: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            title("What keeps pulling you in?")
+            Text("Pick the apps, categories or websites to lock. If you block an app, add its website too. Taking something off the list takes a day.")
+                .foregroundStyle(Ink.soft)
+            if screenTime.isAuthorized {
+                Button(screenTime.hasSelection ? "Change what's blocked" : "Choose what to block") {
+                    draft = screenTime.activitySelection
+                    showPicker = true
                 }
+                .buttonStyle(LineButton())
+                if let s = screenTime.activitySelection.summary { Text("Blocking \(s).").font(.headline) }
+            } else {
+                Button(asking ? "Asking…" : "Allow Screen Time access") {
+                    asking = true
+                    Task { await screenTime.requestAuthorization(); asking = false }
+                }
+                .buttonStyle(LineButton()).disabled(asking)
+                Text("iOS needs your permission before any app can lock another. Algeblock never sees which apps you pick, and nothing leaves your phone.")
+                    .font(.subheadline).foregroundStyle(Ink.soft)
             }
-            .padding(.horizontal, 36)
-
-            Spacer()
-            Spacer()
         }
-        .padding()
+    }
+
+    // MARK: Pieces
+
+    private func title(_ t: String) -> some View {
+        Text(t).font(.system(.largeTitle, weight: .heavy)).foregroundStyle(Ink.ink)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func line(_ head: String, _ body: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(head).font(.padHeading)
+            Text(body).foregroundStyle(Ink.soft)
+        }
+        .foregroundStyle(Ink.ink)
     }
 }

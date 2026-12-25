@@ -14,25 +14,13 @@
 //    (use YOUR actual bundle ID prefix — just keep "group." at the front)
 //
 //  ── Two timer modes ──────────────────────────────────────────────────
-//  Earned time can run out in one of two ways, controlled by `activeUseOnlyMode`:
+//  • Wall clock (default): time runs from the moment you unlock.
+//  • Active use: time only runs while a blocked app is open. iOS measures this
+//    and calls DeviceActivityMonitorExtension; a 6-hour backstop covers the case
+//    where it never does.
 //
-//  • Continuous (default, activeUseOnlyMode == false): the clock starts the
-//    instant a problem is solved and counts down in real wall-clock time,
-//    whether or not the user is actually in a blocked app. This is the
-//    simple, predictable behavior the app shipped with.
-//
-//  • Active-use only (activeUseOnlyMode == true): the earned time is a
-//    *budget* that only depletes while the user is actually using one of
-//    the blocked apps/categories. This is implemented with a
-//    DeviceActivityEvent usage threshold (not a local Timer) — iOS itself
-//    tracks foreground usage of the selected apps and fires
-//    DeviceActivityMonitorExtension.eventDidReachThreshold once cumulative
-//    usage hits the budget, even if Algeblock isn't running.
-//
-//  Both modes lean on DeviceActivityCenter (in addition to the in-app Timer)
-//  so re-locking still happens if the app is backgrounded or killed — that
-//  in-process Timer alone was never reliable for that (see: "doesn't kick me
-//  off the app when time runs out").
+//  The running unlock is one stored value, `session`. Whether to lock is decided
+//  in LockRules, here and in the extension. Don't add another place.
 //
 
 import Foundation
@@ -42,8 +30,19 @@ import DeviceActivity
 import Combine
 import UserNotifications
 import UIKit
+import CryptoKit
 
 class ScreenTimeManager: ObservableObject {
+
+    /// Lets every screen be looked at in the simulator without Screen Time
+    /// access. Nothing is really blocked. Never true in a release build.
+    static let isDemo: Bool = {
+        #if DEBUG && targetEnvironment(simulator)
+        return AuthorizationCenter.shared.authorizationStatus != .approved
+        #else
+        return false
+        #endif
+    }()
 
     // MARK: - Published State
 
@@ -60,21 +59,29 @@ class ScreenTimeManager: ObservableObject {
     @Published private(set) var activitySelection: FamilyActivitySelection = FamilyActivitySelection() {
         didSet {
             saveSelection()
-            if !isUnlocked { applyRestrictions() }
+            remember(activitySelection)
+            noteNewlyBlocked()
+            if session == nil { applyRestrictions() }
         }
     }
 
     /// A removal from the block list that is waiting out its cooldown / solve
     /// quota. The larger, stricter selection stays enforced until it commits.
     @Published private(set) var pendingChange: PendingSelectionChange?
-    @Published var timeRemainingSeconds: Int  = 0
-    @Published var unlockExpiryDate:    Date? = nil
-    @Published var isUnlocked:          Bool  = false
+    @Published private(set) var timeRemainingSeconds: Int = 0
+
+    /// The running unlock, or nil when everything is locked. This is the only
+    /// record of being unlocked: it is saved the instant it changes, and every
+    /// "should we lock?" decision goes through LockRules with it.
+    @Published private(set) var session: UnlockSession?
+    var isUnlocked: Bool { session != nil }
 
     /// True only for the remainder of the app session that follows tapping
     /// "Open Algeblock →" on a shield. Must NOT leak into later, unrelated
     /// app opens — see checkPendingUnlockSignal().
     @Published var pendingUnlockActive: Bool = false
+    /// Which blocked app they came from, if any.
+    @Published var pendingApp: String?
 
     /// Whether the user has granted notification permission. The shield→app
     /// handoff depends on it entirely (see refreshNotificationStatus).
@@ -105,29 +112,29 @@ class ScreenTimeManager: ObservableObject {
 
     enum Keys {
         static let selection         = "mg_activitySelection"
-        static let unlockExpiry      = "mg_unlockExpiry"
+        /// Shared (app-group) copy of the running session. The monitor extension
+        /// reads this before it locks anything.
+        static let session           = "mg_session"
+        static let shieldNotes       = "mg_shieldNotes"
+        static let shieldBedtime     = "mg_shieldBedtime"
+        static let shieldNoteDay     = "mg_shieldNoteDay"
+        static let walkAways         = "mg_walkAways"
+        static let known             = "mg_knownTokens"
+        static let blockedSince      = "mg_blockedSince"
+        static let alwaysOpen        = "mg_alwaysOpen"
+        static let pendingApp        = "mg_pendingApp"           // written by ShieldActionExtension
+        static let unlockExpiry      = "mg_unlockExpiry"          // before 1.5
         static let pendingUnlock     = "mg_pendingUnlock"        // written by ShieldActionExtension
         static let timeCap           = "mg_timeCap"
         static let activeUseOnlyMode = "mg_activeUseOnlyMode"
-        static let activeUseInProgress   = "mg_activeUseInProgress"
+        // Before 1.5. Read once to carry a running unlock across the update.
+        static let activeUseInProgress    = "mg_activeUseInProgress"
         static let activeUseBudgetSeconds = "mg_activeUseBudgetSeconds"
-        /// When the current usage threshold was armed, and what it was armed at.
-        /// Needed because restarting a DeviceActivity monitor resets its usage
-        /// counter to zero — without these two we'd forgive already-consumed
-        /// usage on every new grant (see grantActiveUseTime).
-        static let activeUseArmedAt      = "mg_activeUseArmedAt"
-        static let activeUseThreshold    = "mg_activeUseThreshold"
-        /// Absolute wall-clock backstop for active-use mode. If the usage
-        /// monitor never fires for any reason, this guarantees a re-lock.
+        static let activeUseArmedAt       = "mg_activeUseArmedAt"
         static let activeUseSafetyNetDate = "mg_activeUseSafetyNetDate"
         /// Shared (app-group) flag — written by DeviceActivityMonitorExtension
         /// when an active-use budget is fully consumed.
         static let activeUseExpiredFlag = "mg_activeUseExpired"
-        /// Shared (app-group) flag — written by DeviceActivityMonitorExtension
-        /// when a continuous-mode wall-clock window expires and shields were
-        /// re-applied out-of-process. Continuous mode previously had no such
-        /// flag, so the app could only infer expiry by comparing dates locally.
-        static let continuousExpiredFlag = "mg_continuousExpired"
         static let pendingChange        = "mg_pendingSelectionChange"
         /// Shared (app-group) mirror of notification authorization, so
         /// ShieldConfigurationExtension can tell the user how to reach Algeblock
@@ -137,19 +144,19 @@ class ScreenTimeManager: ObservableObject {
 
     // MARK: - Block List Change Gating
 
-    /// How long a removal from the block list has to sit before it can be
-    /// committed, and how many solves can buy it out early. Both are compile-time
-    /// constants on purpose — a user-editable cooldown would just be another
-    /// two-tap bypass.
-    static let shrinkCooldown: TimeInterval = 15 * 60
-    static let shrinkSolveQuota: Int        = 3
+    /// How long a removal waits, and how long you then have to confirm it.
+    ///
+    /// ⚠️ This was 15 minutes, or any three solved problems, which made switching
+    /// the app off cheaper than earning ten minutes with it. And a request never
+    /// expired, so filing one once left a permanent off switch.
+    static let shrinkCooldown: TimeInterval = 24 * 3600
+    static let confirmWindow:  TimeInterval = 3 * 3600
 
     struct PendingSelectionChange: Codable, Equatable {
         /// JSON-encoded FamilyActivitySelection (the type is Codable but not
         /// Equatable, so we compare and store the encoded form).
         var proposedData:    Data
         var requestedAt:     Date
-        var solvesCompleted: Int
 
         var proposed: FamilyActivitySelection? {
             try? JSONDecoder().decode(FamilyActivitySelection.self, from: proposedData)
@@ -178,54 +185,53 @@ class ScreenTimeManager: ObservableObject {
 
     init() {
         activeUseOnlyMode = UserDefaults.standard.bool(forKey: Keys.activeUseOnlyMode)
+        func saved(_ d: UserDefaults?, _ key: String) -> FamilyActivitySelection {
+            d?.data(forKey: key).flatMap { try? JSONDecoder().decode(FamilyActivitySelection.self, from: $0) } ?? FamilyActivitySelection()
+        }
+        known = saved(.standard, Keys.known)
+        alwaysOpen = saved(UserDefaults(suiteName: appGroupID), Keys.alwaysOpen)
+        // The session first: loading the selection can apply shields, and must
+        // already know whether an unlock is running.
+        loadSession()
         loadSelection()
         loadPendingChange()
         refreshAuthorizationStatus()
-        resumeIfNeeded()
+        resume()
         checkPendingUnlockSignal()
-        requestNotificationPermission()
+        refreshNotificationStatus()
         observeForeground()
-        recheckAuthorizationAfterLaunch()
+        watchAuthorization()
     }
 
     // MARK: - Authorization
 
     func refreshAuthorizationStatus() {
-        isAuthorized = AuthorizationCenter.shared.authorizationStatus == .approved
+        isAuthorized = Self.isDemo || AuthorizationCenter.shared.authorizationStatus == .approved
     }
 
-    /// AuthorizationCenter's status can briefly read stale/`.notDetermined`
-    /// immediately after a cold launch, before FamilyControls has finished
-    /// syncing the real (already-approved) state from disk. A single read in
-    /// init() can catch that stale value, which then makes `applyRestrictions()`
-    /// silently no-op (guard isAuthorized) — shields never get re-applied, and
-    /// the picker prompts for permission again even though Settings already
-    /// shows it granted. This re-checks shortly after launch and reapplies if
-    /// the status flips true.
+    /// Permission can read as "not decided" for a moment after a cold launch,
+    /// so watch it instead of asking once.
     ///
-    /// Note: if authorization is genuinely revoked — which can legitimately
-    /// happen during active Xcode development, since re-signing/reinstalling
-    /// the app with a new provisioning profile can invalidate a prior grant —
-    /// this won't paper over that; the user will still need to re-grant once.
-    /// That's expected, not a bug, and should stop happening once the app is
-    /// installed from TestFlight/App Store with stable signing.
-    private func recheckAuthorizationAfterLaunch() {
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            let wasAuthorized = isAuthorized
-            refreshAuthorizationStatus()
-            if isAuthorized && !wasAuthorized {
-                applyIfSelectionExists()
+    /// ⚠️ This used to re-apply shields 0.4 s after launch with no check for time
+    /// left, so opening Algeblock mid-unlock locked everything.
+    private func watchAuthorization() {
+        authorizationWatch = AuthorizationCenter.shared.$authorizationStatus
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] status in
+                guard let self else { return }
+                let was = self.isAuthorized
+                self.isAuthorized = Self.isDemo || status == .approved
+                if self.isAuthorized != was { self.enforce() }
             }
-        }
     }
+    private var authorizationWatch: AnyCancellable?
 
     func requestAuthorization() async {
         do {
             try await AuthorizationCenter.shared.requestAuthorization(for: .individual)
             await MainActor.run {
                 self.isAuthorized = true
-                self.applyRestrictions()
+                self.enforce()
             }
         } catch {
             await MainActor.run { self.isAuthorized = false }
@@ -273,8 +279,7 @@ class ScreenTimeManager: ObservableObject {
         }
 
         let change = PendingSelectionChange(proposedData: data,
-                                            requestedAt: Date(),
-                                            solvesCompleted: 0)
+                                            requestedAt: AppClock.shared.now)
         pendingChange = change
         persistPendingChange()
         return .gated
@@ -287,24 +292,23 @@ class ScreenTimeManager: ObservableObject {
 
     var pendingChangeSecondsRemaining: Int {
         guard let unlockDate = pendingChangeUnlockDate else { return 0 }
-        return max(0, Int(unlockDate.timeIntervalSinceNow))
+        return max(0, Int(unlockDate.timeIntervalSince(AppClock.shared.now)))
     }
 
-    /// Solve path: how many more problems would buy the change out early.
-    var pendingChangeSolvesRemaining: Int {
-        guard let change = pendingChange else { return 0 }
-        return max(0, Self.shrinkSolveQuota - change.solvesCompleted)
-    }
+    var pendingChangeIsCommittable: Bool { pendingChange != nil && pendingChangeSecondsRemaining == 0 }
 
-    var pendingChangeIsCommittable: Bool {
-        guard pendingChange != nil else { return false }
-        return pendingChangeSecondsRemaining == 0 || pendingChangeSolvesRemaining == 0
+    /// Drops a request nobody came back to confirm.
+    func expirePendingChange() {
+        guard let at = pendingChangeUnlockDate,
+              AppClock.shared.now > at.addingTimeInterval(Self.confirmWindow) else { return }
+        clearPendingChange()
     }
 
     /// Applies the pending removal. Returns false (and changes nothing) if it
     /// hasn't earned its way through yet.
     @discardableResult
     func commitPendingChange() -> Bool {
+        expirePendingChange()
         guard pendingChangeIsCommittable,
               let proposed = pendingChange?.proposed else { return false }
 
@@ -319,16 +323,6 @@ class ScreenTimeManager: ObservableObject {
 
     func cancelPendingChange() {
         clearPendingChange()
-    }
-
-    /// Credits a solve toward any pending removal. Called from grantTime so it
-    /// tracks real solves rather than anything the UI can fabricate.
-    private func recordSolveTowardPendingChange() {
-        guard var change = pendingChange,
-              change.solvesCompleted < Self.shrinkSolveQuota else { return }
-        change.solvesCompleted += 1
-        pendingChange = change
-        persistPendingChange()
     }
 
     private func clearPendingChange() {
@@ -347,20 +341,133 @@ class ScreenTimeManager: ObservableObject {
               let change = try? JSONDecoder().decode(PendingSelectionChange.self, from: data)
         else { return }
         pendingChange = change
+        expirePendingChange()
     }
 
     // MARK: - Apply / Remove Restrictions
 
-    func applyRestrictions() {
-        guard isAuthorized else { return }
-        let apps = activitySelection.applicationTokens
-        let cats = activitySelection.categoryTokens
-        store.shield.applications          = apps.isEmpty ? nil : apps
-        store.shield.applicationCategories = cats.isEmpty ? nil : .specific(cats)
+    /// Makes the shields match reality. Safe to call at any time: it locks only
+    /// when LockRules says the session is really over.
+    /// Whichever is later: the phone's clock or the one we trust. Winding the
+    /// clock back can't stretch an unlock.
+    private var clockNow: Date { max(Date(), AppClock.shared.now) }
+
+    func enforce() {
+        let limitReached = sharedDefaults?.bool(forKey: Keys.activeUseExpiredFlag) ?? false
+        if LockRules.shouldLock(session: session, usageLimitReached: limitReached, now: clockNow) {
+            if session != nil { endSession() } else { applyRestrictions() }
+        } else {
+            removeRestrictions()
+        }
     }
 
-    func removeRestrictions() {
-        store.clearAllSettings()
+    typealias Shields = ShieldPlan<ApplicationToken, ActivityCategoryToken, WebDomainToken>
+
+    /// Everything locked, apart from what's always open.
+    private func applyRestrictions() { put(up: .nothing) }
+
+    /// Opens what the running session opens, and nothing else.
+    private func removeRestrictions() {
+        guard let s = session else { return }
+        put(up: s.only.map { .only(items($0)) } ?? .everything(except: items(s.stillLocked)))
+    }
+
+    /// The only place shields change in the app. The extension has a copy of the
+    /// "nothing" case.
+    private func put(up opening: Shields.Opening) {
+        guard isAuthorized else { return }
+        let p = Shields(blocked: Self.items(activitySelection), alwaysOpen: Self.items(alwaysOpen), opening: opening)
+        store.shield.applications          = p.shields.apps.isEmpty ? nil : p.shields.apps
+        store.shield.webDomains            = p.shields.webs.isEmpty ? nil : p.shields.webs
+        let cats = p.shields.categories
+        store.shield.applicationCategories = cats.isEmpty ? nil : .specific(cats, except: p.exceptApps)
+        store.shield.webDomainCategories   = cats.isEmpty ? nil : .specific(cats, except: p.exceptWebs)
+    }
+
+    private static func items(_ s: FamilyActivitySelection) -> Shields.Items {
+        .init(apps: s.applicationTokens, categories: s.categoryTokens, webs: s.webDomainTokens)
+    }
+
+    // MARK: - Naming apps
+
+    /// iOS never tells us which app a token is, only that it's the same one as
+    /// before. This turns a token into a short name we can save next to a limit.
+    /// ⚠️ ShieldActionExtension has a copy.
+    static func id<T: Encodable & Hashable>(of token: T) -> String {
+        if let known = ids[AnyHashable(token)] { return known }
+        let made = makeID(token)
+        ids[AnyHashable(token)] = made
+        return made
+    }
+    /// Asked for on every redraw, and hashing isn't free.
+    private static var ids: [AnyHashable: String] = [:]
+    private static func makeID<T: Encodable>(_ token: T) -> String {
+        let e = JSONEncoder(); e.outputFormatting = .sortedKeys
+        guard let data = try? e.encode(token) else { return "" }
+        return SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Every token we've been handed, so an id can be turned back into one. An app
+    /// opened by gym mode may only be blocked through its category, in which case
+    /// it isn't in `activitySelection`.
+    private var known = FamilyActivitySelection()
+
+    func remember(_ s: FamilyActivitySelection) {
+        known.applicationTokens.formUnion(s.applicationTokens)
+        known.categoryTokens.formUnion(s.categoryTokens)
+        known.webDomainTokens.formUnion(s.webDomainTokens)
+        UserDefaults.standard.set(try? JSONEncoder().encode(known), forKey: Keys.known)
+    }
+
+    private func items(_ ids: [String]) -> Shields.Items {
+        let wanted = Set(ids)
+        return .init(apps: known.applicationTokens.filter { wanted.contains(Self.id(of: $0)) },
+                     categories: known.categoryTokens.filter { wanted.contains(Self.id(of: $0)) },
+                     webs: known.webDomainTokens.filter { wanted.contains(Self.id(of: $0)) })
+    }
+
+    /// When each item was first blocked. Something blocked today can be given a
+    /// limit today, since before that it had none.
+    private func noteNewlyBlocked() {
+        let d = UserDefaults.standard, now = AppClock.shared.now
+        let old = d.dictionary(forKey: Keys.blockedSince) as? [String: Date]
+        var since: [String: Date] = [:]
+        // Updating from 1.4: everything already there counts as old.
+        for i in blockedItems { since[i.id] = old.map { $0[i.id] ?? now } ?? .distantPast }
+        d.set(since, forKey: Keys.blockedSince)
+    }
+    func isNewlyBlocked(_ id: String) -> Bool {
+        (UserDefaults.standard.dictionary(forKey: Keys.blockedSince) as? [String: Date])?[id]
+            .map { AppClock.shared.calendar.isDate($0, inSameDayAs: AppClock.shared.now) } ?? false
+    }
+
+    enum Item: Identifiable {
+        case app(ApplicationToken), category(ActivityCategoryToken), web(WebDomainToken)
+        var id: String {
+            switch self {
+            case .app(let t): ScreenTimeManager.id(of: t)
+            case .category(let t): ScreenTimeManager.id(of: t)
+            case .web(let t): ScreenTimeManager.id(of: t)
+            }
+        }
+    }
+    static func list(_ s: FamilyActivitySelection) -> [Item] {
+        (s.applicationTokens.map(Item.app) + s.categoryTokens.map(Item.category) + s.webDomainTokens.map(Item.web))
+            .sorted { $0.id < $1.id }
+    }
+    var blockedItems: [Item] { Self.list(activitySelection) }
+    func item(_ id: String) -> Item? { Self.list(known).first { $0.id == id } }
+
+    /// Apps that are never locked. Set from FocusModes, which decides when a
+    /// change to the list is allowed to count.
+    private(set) var alwaysOpen = FamilyActivitySelection()
+    func setAlwaysOpen(_ data: Data?) {
+        let new = data.flatMap { try? JSONDecoder().decode(FamilyActivitySelection.self, from: $0) } ?? FamilyActivitySelection()
+        guard Self.items(new) != Self.items(alwaysOpen) || sharedDefaults?.data(forKey: Keys.alwaysOpen) != data else { return }
+        alwaysOpen = new
+        sharedDefaults?.set(data, forKey: Keys.alwaysOpen)
+        remember(new)
+        enforce()
     }
 
     // MARK: - Grant Time (call on successful problem solve)
@@ -370,147 +477,139 @@ class ScreenTimeManager: ObservableObject {
         return (saved > 0 ? saved : 15) * 60
     }
 
-    /// Grants earned time and returns the number of seconds **actually** added.
-    ///
-    /// ⚠️ The return value matters: `maxSeconds` caps the running total, so the
-    /// granted amount is frequently less than `seconds` and can legitimately be
-    /// zero when the user is already at their cap. UnlockView used to display the
-    /// requested figure, so a capped user would solve a problem, be told
-    /// "+4 min unlocked", and receive nothing.
-    @discardableResult
-    func grantTime(seconds: Int) -> Int {
-        removeRestrictions()   // lift shields immediately
-        clearPendingUnlockRequest()
-        recordSolveTowardPendingChange()
-
-        if activeUseOnlyMode {
-            return grantActiveUseTime(seconds: seconds)
-        } else {
-            return grantContinuousTime(seconds: seconds)
+    /// How much earned time is left right now, in whichever mode is running.
+    /// For active use this assumes the apps were open the whole time, so it can
+    /// only under-count, never hand time back.
+    var activeSecondsRemaining: Int {
+        guard let s = session else { return 0 }
+        switch s.mode {
+        case .wallClock: return max(0, Int(s.deadline.timeIntervalSinceNow.rounded(.up)))
+        case .activeUse: return LockRules.budgetLeft(s, now: Date())
         }
     }
 
-    @discardableResult
-    private func grantContinuousTime(seconds: Int) -> Int {
-        let currentRemaining = max(0, Int(unlockExpiryDate?.timeIntervalSinceNow ?? 0))
-        let newTotal         = min(currentRemaining + seconds, maxSeconds)
-        let granted          = max(0, newTotal - currentRemaining)
-        let expiry           = Date().addingTimeInterval(TimeInterval(newTotal))
-
-        unlockExpiryDate     = expiry
-        timeRemainingSeconds = newTotal
-        isUnlocked           = true
-
-        UserDefaults.standard.set(expiry, forKey: Keys.unlockExpiry)
-        // Also mirror into the app group so DeviceActivityMonitorExtension can
-        // sanity-check that the window it was woken for has genuinely expired
-        // (guards against a stale schedule firing after a newer grant).
-        sharedDefaults?.set(expiry, forKey: Keys.unlockExpiry)
-        sharedDefaults?.removeObject(forKey: Keys.continuousExpiredFlag)
-
-        scheduleExpiryNotification(in: newTotal)
-        startCountdown(until: expiry)
-        startWallClockMonitoring(until: expiry)
-        return granted
+    /// An active-use session can't be extended. iOS doesn't tell the app how much
+    /// has been used, so adding time would mean guessing.
+    /// Nor can one that's open for something else.
+    func canAddTime(for app: String?) -> Bool {
+        guard let s = session else { return true }
+        return s.mode == .wallClock && s.modeID == nil && s.app == app
     }
 
+    /// Lifts the shields for `seconds` and returns how many were **actually**
+    /// added. `maxSeconds` is a hard ceiling on what can be on the clock at once
+    /// and `hardStop` is bedtime, so this can be less than asked for, or zero.
+    /// Zero also means the re-lock couldn't be scheduled, and nothing was unlocked.
     @discardableResult
-    private func grantActiveUseTime(seconds: Int) -> Int {
-        // ⚠️ Active-use mode needs *something* to measure usage against. With no
-        // apps and no categories selected there is no DeviceActivityEvent to
-        // arm, and the old code just `return`ed from startActiveUseMonitoring —
-        // leaving shields lifted with no re-lock armed at all. That is a
-        // permanent unlock, and it's the likeliest cause of "it doesn't kick
-        // some people off". Fall back to a plain wall-clock grant instead: a
-        // countdown the user didn't ask for beats an unlock that never ends.
-        let apps = activitySelection.applicationTokens
-        let cats = activitySelection.categoryTokens
-        guard !apps.isEmpty || !cats.isEmpty else {
-            return grantContinuousTime(seconds: seconds)
+    /// `app` opens just that one; nil opens everything except `stillLocked`.
+    func grantTime(seconds: Int, hardStop: Date? = nil, app: String? = nil, stillLocked: [String] = [], quick: Bool = false) -> Int {
+        guard seconds > 0, canAddTime(for: app) else { return 0 }
+
+        // A running session keeps its own timer mode until it ends. Reading the
+        // Settings switch here is how flipping it mid-session used to lose track
+        // of the session entirely.
+        // Active use needs something to measure. With nothing selected there's no
+        // usage event to arm and nothing would ever re-lock, so use the wall clock.
+        let mode = session?.mode ?? (activeUseOnlyMode && hasSelection ? .activeUse : .wallClock)
+        let now = Date(), remaining = activeSecondsRemaining
+        let untilStop = hardStop.map { max(0, Int($0.timeIntervalSince(now))) } ?? .max
+        let applied   = max(0, min(seconds, maxSeconds - remaining, untilStop - remaining))
+        guard applied > 0 else { return 0 }
+
+        let total = remaining + applied
+        var next = UnlockSession(mode: mode, deadline: now.addingTimeInterval(TimeInterval(total)), armedAt: now)
+        next.only = app.map { [$0] }
+        next.stillLocked = stillLocked
+        next.isQuick = quick && (session?.isQuick ?? true)
+        if mode == .activeUse {
+            let net = now.addingTimeInterval(Self.activeUseSafetyNetHours * 3600)
+            next.deadline = min(net, hardStop ?? net)
+            next.budgetSeconds = total
         }
+        return begin(next) ? applied : 0
+    }
 
-        // Restarting a monitor resets its cumulative usage counter to zero, so
-        // the new threshold has to be expressed as "usage remaining from now",
-        // not "total ever granted". The old code stored the running total and
-        // re-armed at that figure, which handed back every minute already spent
-        // — solve, burn it, solve again, and the budget silently reset.
-        //
-        // We can't read real usage from the app process, so we bound it by
-        // wall-clock elapsed since the threshold was armed. That can only ever
-        // *over*-estimate consumption, so it under-grants rather than
-        // over-grants — the safe direction for a blocker.
-        let previousThreshold = UserDefaults.standard.integer(forKey: Keys.activeUseThreshold)
-        let armedAt           = UserDefaults.standard.object(forKey: Keys.activeUseArmedAt) as? Date
-        let elapsed           = armedAt.map { Int(max(0, -$0.timeIntervalSinceNow)) } ?? previousThreshold
-        let remaining         = max(0, previousThreshold - elapsed)
+    /// Runs a mode: only its apps open, for a fixed time on the clock.
+    @discardableResult
+    func start(_ m: FocusMode, hardStop: Date? = nil) -> Bool {
+        var seconds = m.minutes * 60
+        // Bedtime cuts short a mode that opens things. One that only locks can run on.
+        if !m.openIDs.isEmpty, let hardStop { seconds = min(seconds, Int(hardStop.timeIntervalSinceNow)) }
+        guard session == nil, seconds > 0 else { return false }
+        if let data = m.opens, let s = try? JSONDecoder().decode(FamilyActivitySelection.self, from: data) { remember(s) }
+        return begin(UnlockSession(mode: .wallClock, deadline: Date().addingTimeInterval(TimeInterval(seconds)),
+                                   armedAt: Date(), only: m.openIDs, modeID: m.id))
+    }
 
-        let newThreshold = min(remaining + seconds, maxSeconds)
-        let granted      = max(0, newThreshold - remaining)
-
-        cancelCountdownTimer()   // no local ticking clock in this mode
-        unlockExpiryDate     = nil
-        timeRemainingSeconds = newThreshold
-        isUnlocked           = true
-
-        let d = UserDefaults.standard
-        d.set(newThreshold, forKey: Keys.activeUseBudgetSeconds)
-        d.set(newThreshold, forKey: Keys.activeUseThreshold)
-        d.set(Date(),       forKey: Keys.activeUseArmedAt)
-        d.set(true,         forKey: Keys.activeUseInProgress)
+    /// Saves the session, schedules its end, then opens things. In that order.
+    private func begin(_ next: UnlockSession) -> Bool {
+        let before = session
+        save(next)
+        // ⚠️ Order matters. The session is saved BEFORE any monitor is touched,
+        // because stopping a monitor wakes the extension, and the extension
+        // decides whether to lock by reading the session. And shields lift only
+        // once the re-lock is scheduled: an unlock nothing can end is worse than
+        // no unlock.
         sharedDefaults?.removeObject(forKey: Keys.activeUseExpiredFlag)
-        sharedDefaults?.removeObject(forKey: Keys.continuousExpiredFlag)
-        // A stale continuous expiry left over from before the mode switch would
-        // make the extension think the safety-net window hasn't expired yet.
-        sharedDefaults?.removeObject(forKey: Keys.unlockExpiry)
-
-        startActiveUseMonitoring(budgetSeconds: newThreshold)
-        armActiveUseSafetyNet()
-        // No local notification is scheduled here — we don't know the real
-        // expiry time in advance. The extension posts its own notification
-        // when the usage threshold is actually reached.
-        return granted
+        guard arm(replacing: true) else {
+            if before == nil { endSession(); return false }
+            save(before)
+            if !arm(replacing: true) { endSession() }
+            return false
+        }
+        clearPendingUnlockRequest()
+        removeRestrictions()
+        return true
     }
 
-    /// Hard wall-clock ceiling on a single active-use session.
-    ///
-    /// Active-use mode deliberately has no wall-clock expiry — that's the point
-    /// of it. But that also means a usage monitor that never fires (a dropped
-    /// schedule, a revoked authorization, an OS hiccup, the day's interval
-    /// ending before the budget was spent) leaves every blocked app open
-    /// indefinitely, with nothing in the system to close it. This is the
-    /// backstop: generous enough that it should never fire during honest use,
-    /// short enough that a failure is measured in hours, not forever.
+    /// Hard wall-clock ceiling on one active-use session. If the usage monitor
+    /// never reports for any reason, this still locks the apps.
     private static let activeUseSafetyNetHours: TimeInterval = 6
 
-    private func armActiveUseSafetyNet() {
-        let deadline = Date().addingTimeInterval(Self.activeUseSafetyNetHours * 3600)
-        sharedDefaults?.set(deadline, forKey: Keys.activeUseSafetyNetDate)
-        UserDefaults.standard.set(deadline, forKey: Keys.activeUseSafetyNetDate)
-        // Reuses the continuous wall-clock window: the extension re-shields when
-        // that window opens, which is exactly the behaviour we want here too.
-        startWallClockMonitoring(until: deadline)
-    }
-
-    /// True when the running total is already at the cap, so the next solve
-    /// would award nothing. Lets the UI warn *before* the user does the work.
-    var isAtTimeCap: Bool {
-        let current: Int
-        if activeUseOnlyMode {
-            // Mirror grantActiveUseTime's accounting, or a user whose budget has
-            // partly burned down would be told they're at the cap and can't earn.
-            let threshold = UserDefaults.standard.integer(forKey: Keys.activeUseThreshold)
-            let armedAt   = UserDefaults.standard.object(forKey: Keys.activeUseArmedAt) as? Date
-            let elapsed   = armedAt.map { Int(max(0, -$0.timeIntervalSinceNow)) } ?? threshold
-            current = max(0, threshold - elapsed)
-        } else {
-            current = max(0, Int(unlockExpiryDate?.timeIntervalSinceNow ?? 0))
+    /// Starts whatever will end this session. With `replacing: false`, monitors
+    /// that are already running are left alone. False means it couldn't.
+    @discardableResult
+    private func arm(replacing: Bool) -> Bool {
+        guard let s = session else { return false }
+        timeRemainingSeconds = s.mode == .wallClock ? activeSecondsRemaining : s.budgetSeconds
+        let running = deviceActivityCenter.activities
+        if replacing || !running.contains(Activity.continuous) {
+            guard startWallClockMonitoring(until: s.deadline) else { return false }
         }
-        return current >= maxSeconds
+
+        switch s.mode {
+        case .wallClock:
+            startCountdown(until: s.deadline)
+            scheduleExpiryNotification(in: activeSecondsRemaining)
+            return true
+        case .activeUse:
+            cancelCountdownTimer()
+            notificationCenter.removePendingNotificationRequests(withIdentifiers: ["mg_timeExpired"])
+            if replacing { return startActiveUseMonitoring(budgetSeconds: s.budgetSeconds) }
+            if running.contains(Activity.activeUse) { return true }
+            // The monitor vanished (reboot, reinstall) and its usage count with it.
+            // Re-arm with the least that could be left, not the full amount. The
+            // full amount made force-quitting a free refill.
+            let left = LockRules.budgetLeft(s, now: Date())
+            guard left > 0 else { return false }
+            var again = s
+            again.budgetSeconds = left
+            again.armedAt = Date()
+            save(again)
+            timeRemainingSeconds = left
+            return startActiveUseMonitoring(budgetSeconds: left)
+        }
     }
 
-    func revokeTimeNow() {
-        onExpired()
-        notificationCenter.removePendingNotificationRequests(withIdentifiers: ["mg_timeExpired"])
+    /// True when the clock is already full, so more time wouldn't fit.
+    var isAtTimeCap: Bool { activeSecondsRemaining >= maxSeconds }
+
+    /// Locks now. Returns the seconds that were still left.
+    @discardableResult
+    func lockNow() -> Int {
+        let left = activeSecondsRemaining
+        endSession()
+        return left
     }
 
     // MARK: - Pending Unlock (signalled by ShieldActionExtension)
@@ -529,7 +628,9 @@ class ScreenTimeManager: ObservableObject {
     private func checkPendingUnlockSignal() {
         guard sharedDefaults?.bool(forKey: Keys.pendingUnlock) == true else { return }
         pendingUnlockActive = true
+        pendingApp = sharedDefaults?.string(forKey: Keys.pendingApp)
         sharedDefaults?.removeObject(forKey: Keys.pendingUnlock)
+        sharedDefaults?.removeObject(forKey: Keys.pendingApp)
     }
 
     func clearPendingUnlockRequest() {
@@ -541,25 +642,31 @@ class ScreenTimeManager: ObservableObject {
 
     private func startCountdown(until expiry: Date) {
         cancelCountdownTimer()
-        countdownTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        // ⚠️ `.common` run-loop mode, not the default. A timer in default mode
+        // is starved while a scroll view is tracking a drag, so the banner froze
+        // — and looked like the clock had stopped or reset — whenever the user
+        // scrolled the Unlock tab.
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             guard let self else { return }
-            let remaining = max(0, Int(expiry.timeIntervalSinceNow))
+            // Round up: truncating to Int reported 0 with up to a second still
+            // left, expiring the session early.
+            let remaining = max(0, Int(expiry.timeIntervalSinceNow.rounded(.up)))
             DispatchQueue.main.async {
                 self.timeRemainingSeconds = remaining
-                if remaining == 0 { self.onExpired() }
+                if remaining == 0, self.session != nil { self.endSession() }
             }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        countdownTimer = timer
     }
 
-    private func onExpired() {
+    private func endSession() {
         cancelCountdownTimer()
-        stopAllMonitoring()
-        unlockExpiryDate     = nil
+        save(nil)                 // before stopping monitors; see grantTime
         timeRemainingSeconds = 0
-        isUnlocked            = false
-        UserDefaults.standard.removeObject(forKey: Keys.unlockExpiry)
-        clearContinuousState()
-        clearActiveUseState()
+        sharedDefaults?.removeObject(forKey: Keys.activeUseExpiredFlag)
+        notificationCenter.removePendingNotificationRequests(withIdentifiers: ["mg_timeExpired"])
+        deviceActivityCenter.stopMonitoring([Activity.continuous, Activity.activeUse])
         applyRestrictions()
     }
 
@@ -593,14 +700,14 @@ class ScreenTimeManager: ObservableObject {
     /// mixing date+time for the start with time-only for the end is a known
     /// way to lose callbacks. Windows that wrap past midnight (start > end)
     /// are handled natively by DeviceActivity.
-    private func startWallClockMonitoring(until expiry: Date) {
+    private func startWallClockMonitoring(until expiry: Date) -> Bool {
         let cal          = Calendar.current
         let windowEnd    = expiry.addingTimeInterval(Self.relockWindowMinutes * 60)
         let start        = cal.dateComponents([.hour, .minute, .second], from: expiry)
         let end          = cal.dateComponents([.hour, .minute, .second], from: windowEnd)
         let schedule     = DeviceActivitySchedule(intervalStart: start, intervalEnd: end, repeats: false)
 
-        restartMonitoring(Activity.continuous, during: schedule, events: [:])
+        return restartMonitoring(Activity.continuous, during: schedule, events: [:])
     }
 
     /// Comfortably above DeviceActivity's 15-minute minimum interval. The
@@ -610,16 +717,20 @@ class ScreenTimeManager: ObservableObject {
 
     /// Active-use mode: monitors real usage of the selected apps/categories
     /// and fires when cumulative usage hits `budgetSeconds`.
-    private func startActiveUseMonitoring(budgetSeconds: Int) {
-        let apps = activitySelection.applicationTokens
-        let cats = activitySelection.categoryTokens
-        // Callers must have already handled the empty case (grantActiveUseTime
-        // falls back to continuous mode). Bailing here without a fallback is
-        // what left users permanently unlocked.
-        guard !apps.isEmpty || !cats.isEmpty else {
-            armActiveUseSafetyNet()
-            return
+    private func startActiveUseMonitoring(budgetSeconds: Int) -> Bool {
+        // Count only what this session opened. Counting the locked apps too would
+        // be harmless; counting an always-open one would eat time while music plays.
+        var open = Self.items(activitySelection)
+        if let only = session?.only {
+            open = items(only)
+        } else {
+            let shut = items(session?.stillLocked ?? [])
+            open.apps.subtract(shut.apps); open.categories.subtract(shut.categories); open.webs.subtract(shut.webs)
         }
+        let apps = open.apps, cats = open.categories, webs = open.webs
+        // grantTime never starts an active-use session with nothing selected, and
+        // the wall-clock backstop is already armed either way.
+        guard !(apps.isEmpty && cats.isEmpty && webs.isEmpty) else { return false }
 
         // ⚠️ Usage thresholds are evaluated at minute granularity. A
         // DateComponents(second:) threshold below 60 s — entirely possible here,
@@ -629,6 +740,7 @@ class ScreenTimeManager: ObservableObject {
         let event = DeviceActivityEvent(
             applications: apps,
             categories: cats,
+            webDomains: webs,
             threshold: DateComponents(minute: thresholdMinutes)
         )
 
@@ -656,7 +768,7 @@ class ScreenTimeManager: ObservableObject {
 
         let schedule = DeviceActivitySchedule(intervalStart: start, intervalEnd: end, repeats: false)
 
-        restartMonitoring(
+        return restartMonitoring(
             Activity.activeUse,
             during: schedule,
             events: [EventName.usageThreshold: event]
@@ -672,121 +784,87 @@ class ScreenTimeManager: ObservableObject {
     /// we stop and retry once.
     private func restartMonitoring(_ name: DeviceActivityName,
                                    during schedule: DeviceActivitySchedule,
-                                   events: [DeviceActivityEvent.Name: DeviceActivityEvent]) {
+                                   events: [DeviceActivityEvent.Name: DeviceActivityEvent]) -> Bool {
         if deviceActivityCenter.activities.contains(name) {
             deviceActivityCenter.stopMonitoring([name])
         }
 
-        do {
-            try deviceActivityCenter.startMonitoring(name, during: schedule, events: events)
-        } catch {
-            print("⚠️ startMonitoring(\(name.rawValue)) failed: \(error) — retrying once")
-            deviceActivityCenter.stopMonitoring([name])
+        for attempt in 1...2 {
             do {
                 try deviceActivityCenter.startMonitoring(name, during: schedule, events: events)
+                return true
             } catch {
-                // If this fails, out-of-process re-locking is not armed. Surface
-                // it loudly rather than leaving apps permanently unlocked.
-                assertionFailure("DeviceActivity monitoring unavailable for \(name.rawValue): \(error)")
-                print("🚨 Re-lock NOT armed for \(name.rawValue): \(error)")
+                print("startMonitoring(\(name.rawValue)) failed, attempt \(attempt): \(error)")
+                deviceActivityCenter.stopMonitoring([name])
             }
         }
+        return Self.isDemo     // the caller must not leave anything unlocked
     }
 
-    private func stopAllMonitoring() {
-        deviceActivityCenter.stopMonitoring([Activity.continuous, Activity.activeUse])
-    }
+    // MARK: - Session storage
 
-    private func clearContinuousState() {
-        sharedDefaults?.removeObject(forKey: Keys.unlockExpiry)
-        sharedDefaults?.removeObject(forKey: Keys.continuousExpiredFlag)
-    }
-
-    private func clearActiveUseState() {
-        let d = UserDefaults.standard
-        for key in [Keys.activeUseInProgress, Keys.activeUseBudgetSeconds,
-                    Keys.activeUseThreshold, Keys.activeUseArmedAt,
-                    Keys.activeUseSafetyNetDate] {
-            d.removeObject(forKey: key)
-        }
-        sharedDefaults?.removeObject(forKey: Keys.activeUseExpiredFlag)
-        sharedDefaults?.removeObject(forKey: Keys.activeUseSafetyNetDate)
-    }
-
-    // MARK: - Resume on Launch
-
-    private func resumeIfNeeded() {
-        if activeUseOnlyMode {
-            resumeActiveUseIfNeeded()
+    private func save(_ s: UnlockSession?) {
+        session = s
+        if let s, let data = try? JSONEncoder().encode(s) {
+            sharedDefaults?.set(data, forKey: Keys.session)
         } else {
-            resumeContinuousIfNeeded()
+            sharedDefaults?.removeObject(forKey: Keys.session)
         }
     }
 
-    private func resumeContinuousIfNeeded() {
-        // If the extension already re-locked out-of-process, honour that even if
-        // a stale local expiry date still reads as being in the future.
-        let expiredByExtension = sharedDefaults?.bool(forKey: Keys.continuousExpiredFlag) ?? false
-
-        if !expiredByExtension,
-           let expiry = UserDefaults.standard.object(forKey: Keys.unlockExpiry) as? Date,
-           expiry > Date() {
-            removeRestrictions()
-            unlockExpiryDate     = expiry
-            timeRemainingSeconds = max(0, Int(expiry.timeIntervalSinceNow))
-            isUnlocked            = true
-            startCountdown(until: expiry)
-            // Re-arm the out-of-process re-lock: schedules do not survive
-            // indefinitely, and the app may have been force-quit and relaunched.
-            startWallClockMonitoring(until: expiry)
-        } else {
-            UserDefaults.standard.removeObject(forKey: Keys.unlockExpiry)
-            clearContinuousState()
-            applyIfSelectionExists()
-        }
-    }
-
-    private func resumeActiveUseIfNeeded() {
-        let d           = UserDefaults.standard
-        let inProgress  = d.bool(forKey: Keys.activeUseInProgress)
-        let expired     = (sharedDefaults?.bool(forKey: Keys.activeUseExpiredFlag) ?? false)
-                       || (sharedDefaults?.bool(forKey: Keys.continuousExpiredFlag) ?? false)
-
-        // The wall-clock backstop is authoritative even if the usage monitor
-        // never reported: past it, the session is over regardless.
-        let safetyNet    = d.object(forKey: Keys.activeUseSafetyNetDate) as? Date
-        let pastSafetyNet = safetyNet.map { $0 <= Date() } ?? false
-
-        guard inProgress, !expired, !pastSafetyNet else {
-            clearActiveUseState()
-            applyIfSelectionExists()
+    private func loadSession() {
+        if let data = sharedDefaults?.data(forKey: Keys.session) {
+            session = try? JSONDecoder().decode(UnlockSession.self, from: data)
             return
         }
-
-        removeRestrictions()
-        timeRemainingSeconds = d.integer(forKey: Keys.activeUseBudgetSeconds)
-        unlockExpiryDate     = nil
-        isUnlocked           = true
-
-        // ⚠️ Re-arm. DeviceActivity schedules do not survive indefinitely, and
-        // this branch is reached precisely when the app was killed and
-        // relaunched — the case where the monitor is most likely to be gone.
-        // Continuous mode already re-armed here; active-use mode did not, so a
-        // force-quit disarmed the only thing that could ever re-lock the apps.
-        startActiveUseMonitoring(budgetSeconds: timeRemainingSeconds)
-        if let deadline = safetyNet {
-            startWallClockMonitoring(until: deadline)
-        } else {
-            armActiveUseSafetyNet()
+        session = nil
+        // Updating from 1.4 with time on the clock: keep it.
+        let d = UserDefaults.standard
+        if d.bool(forKey: Keys.activeUseInProgress),
+           let armed = d.object(forKey: Keys.activeUseArmedAt) as? Date,
+           let net = d.object(forKey: Keys.activeUseSafetyNetDate) as? Date, net > Date() {
+            save(UnlockSession(mode: .activeUse, deadline: net,
+                               budgetSeconds: d.integer(forKey: Keys.activeUseBudgetSeconds), armedAt: armed))
+        } else if let expiry = d.object(forKey: Keys.unlockExpiry) as? Date, expiry > Date() {
+            save(UnlockSession(mode: .wallClock, deadline: expiry, armedAt: Date()))
         }
+        for key in [Keys.activeUseInProgress, Keys.activeUseArmedAt, Keys.activeUseSafetyNetDate,
+                    Keys.activeUseBudgetSeconds, Keys.unlockExpiry] { d.removeObject(forKey: key) }
     }
 
-    private func applyIfSelectionExists() {
-        // Only apply if we actually have apps selected — avoids clearing and
-        // re-setting the store with an empty selection on every launch.
-        if !activitySelection.applicationTokens.isEmpty || !activitySelection.categoryTokens.isEmpty {
-            applyRestrictions()
-        }
+    /// Launch.
+    private func resume() {
+        enforce()
+        if session != nil, !arm(replacing: false) { endSession() }
+    }
+
+    /// Apps, categories or websites: any of them counts. Checking only the first
+    /// two meant someone blocking just websites wasn't re-locked on launch.
+    var hasSelection: Bool {
+        Self.isDemo || !activitySelection.applicationTokens.isEmpty
+            || !activitySelection.categoryTokens.isEmpty
+            || !activitySelection.webDomainTokens.isEmpty
+    }
+
+    // MARK: - Shield note
+
+    /// One line for the block screen per app with its own limit, and one under ""
+    /// for the rest. Dated, so yesterday's numbers are never shown. Bedtime goes
+    /// over as hours, because the note may be read long after it was written.
+    func publishShieldNotes(_ notes: [String: String], bedtime: DietPlan.Bedtime?) {
+        sharedDefaults?.set(notes, forKey: Keys.shieldNotes)
+        sharedDefaults?.set(bedtime.map { [$0.startHour, $0.endHour] }, forKey: Keys.shieldBedtime)
+        sharedDefaults?.set(Self.dayKey(Date()), forKey: Keys.shieldNoteDay)
+    }
+
+    /// Times today someone tapped "Never mind" on a block screen.
+    var walkAwaysToday: Int {
+        (sharedDefaults?.dictionary(forKey: Keys.walkAways) as? [String: Int])?[Self.dayKey(Date())] ?? 0
+    }
+
+    static func dayKey(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
     // MARK: - Foreground Sync
@@ -809,28 +887,13 @@ class ScreenTimeManager: ObservableObject {
 
     func syncStateFromExtension() {
         refreshAuthorizationStatus()
-        guard isUnlocked else { return }
-
-        // ⚠️ Check *both* expiry flags regardless of the current mode. Active-use
-        // mode now also arms the continuous wall-clock backstop, so it can be
-        // ended by either signal — and a user who flips the mode toggle
-        // mid-session would otherwise be reading the wrong flag entirely and
-        // stay "unlocked" forever.
-        let activeUseExpired  = sharedDefaults?.bool(forKey: Keys.activeUseExpiredFlag)  == true
-        let continuousExpired = sharedDefaults?.bool(forKey: Keys.continuousExpiredFlag) == true
-
-        if activeUseExpired || continuousExpired {
-            onExpired()
-            return
-        }
-
-        if activeUseOnlyMode {
-            if let deadline = UserDefaults.standard.object(forKey: Keys.activeUseSafetyNetDate) as? Date,
-               deadline <= Date() {
-                onExpired()
-            }
-        } else if let expiry = unlockExpiryDate, expiry <= Date() {
-            onExpired()
+        expirePendingChange()
+        loadSession()   // the extension may have shortened it while we were away
+        enforce()
+        // The countdown doesn't tick while suspended, so refresh it on return.
+        if let s = session, s.mode == .wallClock {
+            timeRemainingSeconds = activeSecondsRemaining
+            startCountdown(until: s.deadline)
         }
     }
 
@@ -860,7 +923,8 @@ class ScreenTimeManager: ObservableObject {
 
     // MARK: - Notifications
 
-    private func requestNotificationPermission() {
+    /// Asked once there's something to notify about, not on the welcome screen.
+    func requestNotificationPermission() {
         notificationCenter.requestAuthorization(options: [.alert, .sound]) { [weak self] _, _ in
             self?.refreshNotificationStatus()
         }
@@ -888,9 +952,13 @@ class ScreenTimeManager: ObservableObject {
 
     private func scheduleExpiryNotification(in seconds: Int) {
         notificationCenter.removePendingNotificationRequests(withIdentifiers: ["mg_timeExpired"])
+        // UNTimeIntervalNotificationTrigger rejects a non-positive interval and
+        // throws — which used to take the whole grant down with it.
+        guard seconds > 0 else { return }
         let content   = UNMutableNotificationContent()
-        content.title = "Time's up! 🔒"
-        content.body  = "Your earned screen time expired. Open the app to solve another problem."
+        let mode = session?.modeID.flatMap(FocusMode.Kind.init(rawValue:)).map { FocusMode(kind: $0, minutes: 0).name }
+        content.title = mode.map { "\($0) time's done" } ?? "Time's up"
+        content.body  = mode == nil ? "Your apps are locked again." : "Nice one."
         content.sound = .default
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: TimeInterval(seconds), repeats: false)
         let request  = UNNotificationRequest(identifier: "mg_timeExpired", content: content, trigger: trigger)

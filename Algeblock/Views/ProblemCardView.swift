@@ -5,202 +5,124 @@
 
 import SwiftUI
 
-/// Renders a math problem card that adapts its display to the problem's subject.
-/// — Integrals: full ∫ notation with bounds
-/// — Derivatives: styled "f(x) = …  f'(x) = ?" with evaluation point
-/// — Algebra / SAT Math / Word Problems: plain text question card
+/// The problem, with the actual question highlighted. Says nothing about the method: working out which
+/// tool to reach for is most of the difficulty.
 struct ProblemCardView: View {
     let problem: MathProblem
 
-    /// When off, the technique label ("Trig Sub", "u-Substitution", …) is hidden
-    /// so the problem doesn't announce its own method. Working out *which* tool
-    /// to reach for is most of the difficulty; naming it up front gives that away.
-    @AppStorage("mg_showQuestionType") private var showQuestionType: Bool = true
+    /// Off by default since 1.5, for the reason above.
+    @AppStorage("mg_showQuestionType") private var showQuestionType = false
 
     var body: some View {
-        VStack(spacing: 4) {
-            // Header row
-            HStack {
-                Label(problem.level.displayName, systemImage: "chart.bar.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(levelColor, in: Capsule())
-
-                Spacer()
-
-                if showQuestionType {
-                    Text(problem.technique)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            if showQuestionType {
+                Text(problem.technique).font(.padLabel).foregroundStyle(Ink.soft)
+                    .padding(.horizontal, 18).padding(.vertical, 8)
+                Rule()
             }
-
-            Divider().padding(.vertical, 6)
-
-            // Subject-aware body
-            switch problem.subject {
-            case .integrals:
-                // Applied/word problems are in the integrals bank but render as plain text
-                if problem.category == .applied {
-                    PlainTextCardBody(problem: problem)
-                        .padding(.vertical, 8)
-                } else {
-                    IntegralNotationView(
-                        integrand: integrandString,
-                        lowerBound: problem.lowerBound,
-                        upperBound: problem.upperBound
-                    )
-                    .padding(.vertical, 8)
-                }
-
-            case .derivatives:
-                DerivativeCardBody(problem: problem)
-                    .padding(.vertical, 8)
-
-            case .algebra, .satMath, .physics:
-                PlainTextCardBody(problem: problem)
-                    .padding(.vertical, 8)
-            }
+            question
+                .padding(.horizontal, 18).padding(.vertical, 26)
+                .frame(maxWidth: .infinity, minHeight: 130, alignment: .center)
         }
-        .padding()
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20)
-                .strokeBorder(levelColor.opacity(0.3), lineWidth: 1.5)
-        )
+        .background(Ink.sheet, in: .rect(cornerRadius: 20))
+        .accessibilityElement(children: .combine)
     }
 
-    private var integrandString: String {
-        problem.displayPrimary
-            .replacingOccurrences(of: "∫ ", with: "")
-            .replacingOccurrences(of: "∫", with: "")
-            .trimmingCharacters(in: .whitespaces)
+    @ViewBuilder
+    private var question: some View {
+        switch problem.category {
+        case .integral:
+            IntegralNotationView(integrand: integrand, lowerBound: problem.lowerBound, upperBound: problem.upperBound)
+        case .derivative:
+            DerivativeCardBody(problem: problem)
+        case .algebra, .applied:
+            PlainTextCardBody(problem: problem)
+        }
     }
 
-    private var levelColor: Color {
-        switch problem.level {
-        case .basic:        return .green
-        case .intermediate: return .orange
-        case .advanced:     return .pink
-        case .expert:       return .purple
-        }
+    /// Strips the leading ∫, which is drawn large with its limits.
+    private var integrand: String {
+        var s = problem.displayPrimary
+        if s.hasPrefix("∫") { s.removeFirst() }
+        return s.trimmingCharacters(in: .whitespaces)
     }
 }
 
-// MARK: - Integral Notation
+// MARK: - Integral
 
 struct IntegralNotationView: View {
     let integrand: String
     let lowerBound: String
     let upperBound: String
+    @ScaledMetric(relativeTo: .title) private var big: CGFloat = 54
+    @ScaledMetric(relativeTo: .body) private var small: CGFloat = 15
 
     var body: some View {
         HStack(alignment: .center, spacing: 2) {
             VStack(spacing: 0) {
-                Text(upperBound)
-                    .font(.system(size: 13, weight: .medium, design: .serif))
-                    .foregroundStyle(.secondary)
-                Text("∫")
-                    .font(.system(size: 52, weight: .ultraLight, design: .serif))
-                    .foregroundStyle(.primary)
-                Text(lowerBound)
-                    .font(.system(size: 13, weight: .medium, design: .serif))
-                    .foregroundStyle(.secondary)
+                MathText(upperBound, size: small, weight: .medium).padding(.leading, 12)
+                Text("∫").font(.system(size: big, weight: .light, design: .serif)).foregroundStyle(Ink.ink)
+                MathText(lowerBound, size: small, weight: .medium)
             }
-            Text(integrand)
-                .font(.system(size: 24, weight: .regular, design: .serif))
-                .foregroundStyle(.primary)
-                .padding(.leading, 2)
+            .fixedSize()
+            MathText(integrand, size: integrand.count > 26 ? 20 : 25).padding(.leading, 4)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Integral from \(lowerBound) to \(upperBound) of \(integrand)")
     }
 }
 
-// MARK: - Derivative Card Body
+// MARK: - Derivative
 
 struct DerivativeCardBody: View {
     let problem: MathProblem
 
     var body: some View {
-        VStack(spacing: 12) {
-            Text(problem.displayPrimary)
-                .font(.system(size: 22, weight: .regular, design: .serif))
-                .foregroundStyle(.primary)
-                .multilineTextAlignment(.center)
-
-            if !problem.lowerBound.isEmpty {
-                Text("Find f ′(\(evalPoint))")
-                    .font(.system(size: 16, weight: .medium, design: .serif))
-                    .foregroundStyle(.secondary)
-            }
+        VStack(spacing: 14) {
+            MathText(expression, size: expression.count > 30 ? 20 : 24, alignment: .center)
+            MathText("Find f \(second ? "″" : "′")(\(point))", size: 18, color: Ink.soft)
         }
+        .frame(maxWidth: .infinity)
     }
 
-    // Extract the numeric/symbolic part from "x = 3" → "3"
-    private var evalPoint: String {
-        problem.lowerBound
-            .replacingOccurrences(of: "x = ", with: "")
-            .replacingOccurrences(of: "x=", with: "")
+    /// "… — find f''" marks a second-derivative problem.
+    private var second: Bool { problem.displayPrimary.contains("f''") }
+    private var expression: String {
+        guard let dash = problem.displayPrimary.range(of: " — ") else { return problem.displayPrimary }
+        return String(problem.displayPrimary[..<dash.lowerBound])
     }
+    private var point: String { problem.lowerBound.replacingOccurrences(of: "x = ", with: "") }
 }
 
-// MARK: - Plain Text Card Body (Algebra / SAT / Word)
+// MARK: - Words
 
 struct PlainTextCardBody: View {
     let problem: MathProblem
-
     var body: some View {
-        VStack(spacing: 12) {
-            Text(problem.displayPrimary)
-                .font(.system(size: 19, weight: .regular, design: .default))
-                .foregroundStyle(.primary)
-                .multilineTextAlignment(.center)
-                .lineSpacing(4)
+        MathText(problem.displayPrimary, size: 19, design: .serif, marked: question)
+            .lineSpacing(5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
-            if !problem.lowerBound.isEmpty && problem.lowerBound != "=" {
-                Text(problem.lowerBound + " ?")
-                    .font(.system(size: 15, design: .monospaced))
-                    .foregroundStyle(.secondary)
-            }
-        }
+    /// The last sentence that asks something. Nil for a one-sentence problem,
+    /// where highlighting everything would highlight nothing.
+    private var question: String? {
+        let text = problem.displayPrimary
+        guard let end = text.lastIndex(of: "?") else { return nil }
+        let head = text[..<end]
+        guard let start = [". ", "? ", "! ", ": ", "\n"].compactMap({ head.range(of: $0, options: .backwards)?.upperBound }).max(),
+              start > text.startIndex else { return nil }
+        return String(text[start...end])
     }
 }
 
-// MARK: - Preview
-
 #Preview {
-    VStack(spacing: 20) {
-        ProblemCardView(problem: MathProblem(
-            displayPrimary: "∫ x dx",
-            lowerBound: "0", upperBound: "2",
-            answerType: .integer(2),
-            level: .basic, category: .integral,
-            technique: "Power Rule",
-            explanation: "∫x dx = x²/2. At 2: 2. Answer = 2.",
-            hint: "Use the power rule.",
-            subject: .integrals
-        ))
-        ProblemCardView(problem: MathProblem(
-            displayPrimary: "f(x) = x²",
-            lowerBound: "x = 3", upperBound: "",
-            answerType: .integer(6),
-            level: .basic, category: .derivative,
-            technique: "Power Rule",
-            explanation: "f'(x) = 2x. f'(3) = 6.",
-            hint: "f'(xⁿ) = nxⁿ⁻¹.",
-            subject: .derivatives
-        ))
-        ProblemCardView(problem: MathProblem(
-            displayPrimary: "Solve: 2x + 5 = 13",
-            lowerBound: "x =", upperBound: "",
-            answerType: .integer(4),
-            level: .basic, category: .algebra,
-            technique: "Linear Equation",
-            explanation: "2x = 8, x = 4.",
-            hint: "Subtract 5, divide by 2.",
-            subject: .algebra
-        ))
+    ScrollView {
+        VStack(spacing: 20) {
+            ForEach(MathSubject.allCases, id: \.self) { s in
+                ProblemCardView(problem: MathEngine.shared.current(subject: s, level: .expert).problem)
+            }
+        }
     }
-    .padding()
+    .onPaper()
 }

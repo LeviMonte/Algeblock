@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Algeblock collects nothing and talks to no server. Everything below is
+	     the "required reason API" declaration Apple has demanded since
+	     1 May 2024 for apps that touch UserDefaults. -->
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<!-- CA92.1 — user defaults in just this app: XP, streaks,
+				     unlock counts, reward table, session cap, banked time. -->
+				<string>CA92.1</string>
+				<!-- 1C8F.1 — user defaults shared across the App Group with
+				     this app's three extensions: the blocked-app selection,
+				     the unlock expiry, and the shield handoff flags. -->
+				<string>1C8F.1</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

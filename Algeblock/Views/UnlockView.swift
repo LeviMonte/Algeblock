@@ -2,705 +2,822 @@
 //  UnlockView.swift
 //  Algeblock
 //
+//  The Solve tab: where things stand, pick a problem, solve it, learn why it
+//  works, then decide whether you still want your phone.
+//
 
 import SwiftUI
+import PencilKit
+import FamilyControls
+import ManagedSettings
+import Combine   // Timer.publish
 
-/// The main "earn screen time" screen.
-/// Tabs at the top let users choose a subject; each subject has its own
-/// problem bank. Time earned scales with subject.timeMultiplier.
 struct UnlockView: View {
     @EnvironmentObject var screenTime: ScreenTimeManager
     @EnvironmentObject var streaks:    StreakManager
     @EnvironmentObject var progress:   UserProgress
     @EnvironmentObject var rewards:    RewardSettings
+    @EnvironmentObject var diet:       ScreenDiet
+    @EnvironmentObject var modes:      FocusModes
 
-    // Shared with LearningView via AppStorage so tab selection carries over
-    @AppStorage("mg_selectedSubject")  private var selectedSubjectRaw: String = MathSubject.integrals.rawValue
-    @AppStorage("mg_showTimeOfDay")    private var showTimeOfDay: Bool = true
-    private var selectedSubject: MathSubject {
-        get { MathSubject(rawValue: selectedSubjectRaw) ?? .integrals }
-        set { selectedSubjectRaw = newValue.rawValue }
+    @AppStorage("mg_selectedSubject") private var subjectRaw = MathSubject.integrals.rawValue
+    private var subject: MathSubject { MathSubject(rawValue: subjectRaw) ?? .integrals }
+
+    /// Everything about the problem in front of you.
+    private struct Attempt {
+        var problem: MathProblem
+        var open: OpenProblem
+        var firstTry: Bool { open.wrongTries == 0 }
+        /// Whether the result has been filed for spaced review yet.
+        var filed = false
+        /// Trying to open this level rather than earn time.
+        var testing = false
     }
 
-    @State private var currentProblem: MathProblem? = nil
-    @State private var selectedLevel: MathLevel = .basic   // remembers last tapped level
-    @State private var phase: Phase = .idle
-    @State private var showHint  = false
-    @State private var hintUsed  = false      // tracks if hint was revealed this problem
-    @State private var showSolution = false   // worked solution on failure screen
-    @State private var earnedSeconds: Int = 0
-    /// What the solve *would* have earned before the session cap trimmed it.
-    /// Only used to explain the shortfall on the success screen.
-    @State private var requestedSeconds: Int = 0
-    @State private var showReport = false     // report-a-problem sheet
+    private enum Phase { case home, solving, solved, missed }
 
-    enum Phase {
-        case idle, solving, success, failed
-    }
+    @State private var phase: Phase = .home
+    @State private var attempt: Attempt?
+    @State private var earned = 0
+    @State private var worth = 0
+    @State private var testNote: String?
+    @State private var showNudge = false
+    @State private var showReport = false
+    @State private var showScratch = false
+    @State private var drawing = PKDrawing()
+    @State private var showLimits = false
+    @State private var showModes = false
+    @State private var quickFailed = false
 
     private let engine = MathEngine.shared
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                LinearGradient(
-                    colors: [selectedSubject.color.opacity(0.06), Color.purple.opacity(0.03)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing
-                )
-                .ignoresSafeArea()
-
-                ScrollView {
-                        VStack(spacing: 20) {
-                            // Shown when user tapped "Open Algeblock →" on a shield screen
-                            // Hide once they start solving — no need to nag mid-problem
-                            if screenTime.pendingUnlockActive && phase == .idle {
-                                pendingUnlockBanner
-                            }
-                            if screenTime.timeRemainingSeconds > 0 {
-                                timeRemainingBanner
-                            }
-                            if streaks.consecutiveFirstTry > 0 {
-                                streakBanner
-                            }
-
-                            switch phase {
-                            case .idle:    idleContent
-                            case .solving:
-                                if let p = currentProblem { solvingContent(problem: p) }
-                            case .success: successContent
-                            case .failed:  failedContent
-                            }
-                        }
-                        .padding()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    switch phase {
+                    case .home:    home
+                    case .solving: if let a = attempt { solving(a) }
+                    case .solved:  if let a = attempt { SolvedView(problem: a.problem,
+                                                                   earned: earned, worth: worth, testNote: testNote, onPick: file(knewWhy:),
+                                                                   another: { start(a.problem.level, testing: a.testing) }, done: goHome) }
+                    case .missed:  if let a = attempt { MissedView(problem: a.problem,
+                                                                   another: { start(a.problem.level) }, done: goHome) }
+                    }
                 }
+                .frame(maxWidth: 620)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 32)
             }
-            .onChange(of: selectedSubjectRaw) {
-                // Exit any active problem when the subject changes
-                if phase != .idle {
-                    withAnimation { phase = .idle }
-                    currentProblem = nil
-                    showHint = false
-                }
-            }
-            .navigationTitle("Algeblock")
+            // A new screen starts at the top, not wherever the last one was scrolled to.
+            .id(phase == .home ? "home" : "\(phase)-\(attempt?.problem.id.uuidString ?? "")")
+            .onPaper()
+            .navigationTitle(phase == .home ? "Algeblock" : title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if showTimeOfDay {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Label(TimeOfDay.current.label, systemImage: "clock")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 4) {
-                        // Report button — only visible while a problem is active
-                        if phase == .solving, currentProblem != nil {
-                            Button {
-                                showReport = true
-                            } label: {
-                                Image(systemName: "exclamationmark.bubble")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        subjectDropdown
-                    }
-                }
+            .toolbar { toolbar }
+            // The answer pad needs the room, and nothing else should be one tap away.
+            .toolbarVisibility(phase == .home ? .automatic : .hidden, for: .tabBar)
+            .sheet(isPresented: $showReport) { ReportProblemView(currentProblem: attempt?.problem, reference: reference) }
+            .sheet(isPresented: $showScratch) {
+                if let a = attempt { ScratchPadView(problem: a.problem, drawing: $drawing) }
             }
-            .sheet(isPresented: $showReport) {
-                ReportProblemView(currentProblem: currentProblem)
+            // Learn shares this setting, so it can change while a problem is open.
+            // The problem isn't lost; it's waiting where you left it.
+            .onChange(of: subjectRaw) { if phase != .home { goHome() } }
+            .onAppear { diet.refresh(); arrive(); publishNote() }
+            .onChange(of: screenTime.pendingApp) { arrive() }
+            .onChange(of: diet.target) { publishNote() }
+            .sheet(isPresented: $showLimits) { DietSettingsView() }
+            .sheet(isPresented: $showModes) { ModesView() }
+        }
+    }
+
+    private var title: String {
+        guard let p = attempt?.problem else { return "" }
+        return "\(p.subject.shortName), \(p.level.displayName.lowercased())"
+    }
+
+    private var reference: String { attempt.map { "\($0.open.kind)#\($0.open.seed)" } ?? "" }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        if phase == .solving {
+            ToolbarItem(placement: .topBarLeading) { Button("Leave", action: goHome) }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Report", systemImage: "exclamationmark.bubble") { showReport = true }
             }
         }
     }
 
-    // MARK: - Subject Dropdown
+    // MARK: - Home
 
-    private var subjectDropdown: some View {
-        Menu {
-            ForEach(MathSubject.allCases, id: \.rawValue) { subject in
-                Button {
-                    selectedSubjectRaw = subject.rawValue
-                } label: {
-                    if selectedSubject == subject {
-                        Label("\(subject.icon)  \(subject.rawValue)", systemImage: "checkmark")
-                    } else {
-                        Text("\(subject.icon)  \(subject.rawValue)")
-                    }
-                }
+    @ViewBuilder
+    private var home: some View {
+        VStack(alignment: .leading, spacing: 26) {
+            ClockHeader()
+            if !diet.appLimits.isEmpty { limitPicker }
+            if diet.claimable > 0, screenTime.session?.modeID == nil, screenTime.isAuthorized, screenTime.hasSelection { WaitingTime() }
+            VStack(alignment: .leading, spacing: 14) {
+                subjectPicker
+                levels
             }
-        } label: {
-            HStack(spacing: 5) {
-                Text(selectedSubject.icon)
-                    .font(.system(size: 13, design: .serif))
-                Text(selectedSubject.shortName)
-                    .font(.subheadline.weight(.semibold))
-                Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.semibold))
-            }
-            .foregroundStyle(selectedSubject.color)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(selectedSubject.color.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+            nextUp
+            extras
         }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
     }
 
-    // MARK: - Banners
+    /// Someone who tapped "Solve a problem" on a blocked app wants that app.
+    private func arrive() {
+        guard let app = screenTime.pendingApp else { return }
+        diet.aim(at: app)
+        screenTime.pendingApp = nil
+    }
 
-    /// Shows when the user tapped "Open Algeblock →" on a blocked-app shield.
-    private var pendingUnlockBanner: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // Header
+    /// Which app you're earning for. Only there if an app has its own limit.
+    private var limitPicker: some View {
+        ScrollView(.horizontal) {
             HStack(spacing: 10) {
-                Image(systemName: "lock.app.dashed")
-                    .font(.title2).foregroundStyle(.indigo)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("App locked — solve to unlock")
-                        .font(.headline)
-                    Text("Defaulting to your highest difficulty. Change below if you want.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                limitChip(nil)
+                ForEach(diet.appLimits.keys.sorted(), id: \.self) { limitChip($0) }
             }
-
-            // Quick subject picker
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(MathSubject.allCases, id: \.rawValue) { subject in
-                        Button {
-                            selectedSubjectRaw = subject.rawValue
-                        } label: {
-                            Text("\(subject.icon) \(subject.shortName)")
-                                .font(.caption.weight(.medium))
-                                .padding(.horizontal, 12).padding(.vertical, 6)
-                                .background(
-                                    selectedSubject == subject
-                                        ? subject.color.opacity(0.2)
-                                        : Color.gray.opacity(0.08),
-                                    in: Capsule()
-                                )
-                                .foregroundStyle(selectedSubject == subject ? subject.color : .secondary)
-                                .overlay(
-                                    Capsule().strokeBorder(
-                                        selectedSubject == subject ? subject.color.opacity(0.4) : Color.clear,
-                                        lineWidth: 1
-                                    )
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-
-            // Quick level picker
-            HStack(spacing: 8) {
-                ForEach(MathLevel.allCases, id: \.rawValue) { level in
-                    let unlocked = progress.isUnlocked(level, for: selectedSubject)
-                    Button {
-                        guard unlocked else { return }
-                        selectedLevel = level
-                    } label: {
-                        let isSelected = selectedLevel == level && unlocked
-                        let bgColor: Color = isSelected ? Color.indigo.opacity(0.15) : Color.gray.opacity(0.06)
-                        let fgColor: Color = !unlocked ? Color.secondary.opacity(0.4) : (selectedLevel == level ? Color.indigo : Color.secondary)
-                        let borderColor: Color = isSelected ? Color.indigo.opacity(0.4) : Color.clear
-                        VStack(spacing: 2) {
-                            Text(level.emoji).font(.system(size: 14))
-                            Text(level.displayName)
-                                .font(.system(size: 10, weight: .medium))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(bgColor, in: RoundedRectangle(cornerRadius: 8))
-                        .foregroundStyle(fgColor)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8).strokeBorder(borderColor, lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!unlocked)
-                }
-            }
-
-            // Solve button — picks highest unlocked if current is locked
-            Button {
-                selectedLevel = progress.highestUnlocked(for: selectedSubject)
-                startNewProblem()
-            } label: {
-                Label("Solve Now →", systemImage: "function")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.indigo)
+            .padding(.vertical, 2)
         }
-        .padding()
-        .background(Color.indigo.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.indigo.opacity(0.2), lineWidth: 1))
+        .scrollIndicators(.hidden)
+        .scrollClipDisabled()
     }
 
-    private var timeRemainingBanner: some View {
-        HStack {
-            Image(systemName: "timer")
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Unlocked · \(screenTime.formattedTimeRemaining) remaining")
-                    .fontWeight(.medium)
-                if screenTime.activeUseOnlyMode {
-                    Text("Only ticks down while you're in a blocked app")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+    private func limitChip(_ app: String?) -> some View {
+        let on = diet.target == app, left = diet.remaining(for: app), all = max(1, diet.allowance(for: app))
+        return Button { withAnimation(.easeOut(duration: 0.25)) { diet.aim(at: app) } } label: {
+            VStack(spacing: 7) {
+                Group {
+                    if let app { BlockedItemLabel(item: screenTime.item(app)).labelStyle(.iconOnly) }
+                    else { Image(systemName: "square.grid.2x2.fill").font(.title3).accessibilityLabel("Everything else") }
                 }
+                .frame(height: 30)
+                Text(StreakManager.minutes(left)).font(.caption.weight(.bold).monospacedDigit()).lineLimit(1)
+                Meter(value: Double(left) / Double(all), color: on ? Ink.onMark : Ink.mark).frame(width: 46)
             }
-            Spacer()
-            Button("Solve Another") { startNewProblem() }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(selectedSubject.color)
+            .foregroundStyle(on ? Ink.onMark : Ink.ink)
+            .padding(.vertical, 10)
+            .frame(width: 80)
         }
-        .padding()
-        .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.green.opacity(0.3), lineWidth: 1))
+        .buttonStyle(KeyButton(selected: on))
+        // iOS reads out the app's real name from its label. We can't know it.
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private var streakBanner: some View {
-        HStack(spacing: 8) {
-            Text(streaks.streakBadge).font(.title2)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Streak: \(streaks.consecutiveFirstTry) in a row")
-                    .font(.subheadline.weight(.semibold))
-                Text("Multiplier: \(streaks.streakMultiplierLabel)")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if let next = streaks.nextMilestone {
-                Text("\(next - streaks.consecutiveFirstTry) to next bonus")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .padding(12)
-        .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
-    }
+    private var subjectPicker: some View { SubjectStrip(subjectRaw: $subjectRaw) }
 
-    // MARK: - Idle Content
-
-    private var idleContent: some View {
-        VStack(spacing: 24) {
-            Spacer(minLength: 20)
-
-            // At-cap warning — tell them BEFORE they do the work, not after.
-            if screenTime.isAtTimeCap {
-                Label(
-                    "You're at your session cap. Solving now won't add more time until some runs down.",
-                    systemImage: "gauge.with.dots.needle.bottom.50percent"
-                )
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.blue)
-                .multilineTextAlignment(.leading)
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(Color.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
-                .padding(.horizontal)
-            }
-
-            // Subject description
-            VStack(spacing: 6) {
-                Text(selectedSubject.icon)
-                    .font(.system(size: 40))
-                Text(selectedSubject.rawValue)
-                    .font(.title2.weight(.bold))
-                Text(subjectDescription)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal)
-            }
-
-            // Reward note. Once the table has been customized the "% of integral
-            // rate" framing is meaningless, so say so instead of quoting a
-            // multiplier that no longer describes anything.
-            if rewards.hasAnyCustomization {
-                Text(rewards.isLocked ? "⏱ Custom reward table (locked)" : "⏱ Custom reward table")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color.gray.opacity(0.1), in: Capsule())
-            } else if selectedSubject != .integrals {
-                let pct = Int(selectedSubject.timeMultiplier * 100)
-                Text("⏱ Time reward: \(pct)% of integral rate")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color.gray.opacity(0.1), in: Capsule())
-            }
-
-            // Level selector
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Select level")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
-
-                ForEach(MathLevel.allCases, id: \.rawValue) { level in
-                    let unlocked = progress.isUnlocked(level, for: selectedSubject)
-                    Button {
-                        guard unlocked else { return }
-                        startProblem(at: level, subject: selectedSubject)
-                    } label: {
-                        HStack {
-                            Text(level.emoji)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(level.displayName).fontWeight(.medium)
-                                if !unlocked {
-                                    // Name the *prerequisite* difficulty, not a bare
-                                    // count — under the new rule which solves you do
-                                    // is the whole point.
-                                    Text(progress.unlockRequirementText(level, for: selectedSubject))
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
-                            if unlocked {
-                                // Show the configured reward, not the shipped formula,
-                                // so a skewed table is visible before committing to a
-                                // problem — including difficulties worth nothing.
-                                let base = rewards.seconds(for: selectedSubject, level: level)
-                                Text(base == 0 ? "no time" : "+\(StreakManager.format(seconds: base)) base")
-                                    .font(.caption)
-                                    .foregroundStyle(base == 0 ? .red : .secondary)
-                            } else {
-                                Image(systemName: "lock.fill")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(14)
-                        .background(
-                            unlocked
-                                ? selectedSubject.color.opacity(0.08)
-                                : Color.gray.opacity(0.06),
-                            in: RoundedRectangle(cornerRadius: 14)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!unlocked)
+    private var levels: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
+                ForEach(MathLevel.allCases, id: \.self) { level in
+                    let unlocked = progress.isUnlocked(level, for: subject)
+                    let testable = !unlocked && level == progress.nextToTest(for: subject)
+                    Button { start(level, testing: testable) } label: { levelTile(level, unlocked: unlocked, testable: testable) }
+                        .buttonStyle(KeyButton(selected: lit(level), radius: 20))
+                        .disabled(!unlocked && !(testable && progress.canTest(subject, on: ScreenTimeManager.dayKey(AppClock.shared.now))))
                 }
             }
-
-            // Double or Nothing
-            if streaks.consecutiveFirstTry >= 2 && !streaks.doubleOrNothingActive {
-                doubleOrNothingButton
-            } else if streaks.doubleOrNothingActive {
-                doubleOrNothingActiveLabel
+            if streaks.consecutiveFirstTry > 1 {
+                Text("\(streaks.consecutiveFirstTry) in a row on the first try.").font(.subheadline).foregroundStyle(Ink.soft)
             }
         }
     }
 
-    // MARK: - Solving Content
+    /// An unfinished problem first, otherwise the hardest level that's open.
+    private var nextLevel: MathLevel {
+        MathLevel.allCases.last { progress.isUnlocked($0, for: subject) && engine.hasOpenProblem(subject: subject, level: $0) }
+            ?? progress.highestUnlocked(for: subject)
+    }
 
-    private func solvingContent(problem: MathProblem) -> some View {
-        VStack(spacing: 20) {
-            ProblemCardView(problem: problem)
+    /// One highlight at a time: the tile, or the button that finishes what you started.
+    private func lit(_ level: MathLevel) -> Bool {
+        level == nextLevel && !engine.hasOpenProblem(subject: subject, level: level)
+    }
 
-            if showHint {
-                HStack {
-                    Image(systemName: "lightbulb.fill").foregroundStyle(.yellow)
-                    Text(problem.hint)
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                .padding(12)
-                .background(Color.yellow.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-
-            DigitInputView(
-                problem: problem,
-                onSuccess: { firstTry in handleSuccess(firstTry: firstTry) },
-                onFailure: { handleFailure() }
-            )
-            .id(problem.id)
-
+    private func levelTile(_ level: MathLevel, unlocked: Bool, testable: Bool) -> some View {
+        let now = diet.award(for: pay(subject, level), clean: countsInOvertime(subject, level))
+        let color = lit(level) ? Ink.onMark : Ink.ink
+        let open = unlocked && engine.hasOpenProblem(subject: subject, level: level)
+        return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Button(role: .cancel) {
-                    withAnimation { phase = .idle }
-                } label: {
-                    Label("Back", systemImage: "xmark").font(.subheadline)
-                }
-                .buttonStyle(.bordered).tint(.secondary)
-
-                Spacer()
-
-                Button {
-                    withAnimation {
-                        if !showHint { hintUsed = true }  // penalty: once peeked, always penalised
-                        showHint.toggle()
-                    }
-                } label: {
-                    Label(showHint ? "Hide Hint" : "Hint", systemImage: "lightbulb")
-                        .font(.subheadline)
-                }
-                .buttonStyle(.bordered).tint(hintUsed ? .orange : .yellow)
+                Text(level.displayName).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 4)
+                if unlocked { LevelMarks(level: level, color: color) } else { Image(systemName: "lock.fill").font(.footnote) }
+            }
+            Spacer(minLength: 0)
+            if unlocked {
+                Text(now > 0 ? "+" + StreakManager.minutes(now) : "Practice")
+                    .font(.system(.title2, weight: .heavy).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+                if open { Text("unfinished").font(.footnote.weight(.semibold)) }
+            } else if testable, progress.canTest(subject, on: ScreenTimeManager.dayKey(AppClock.shared.now)) {
+                Text(progress.testRun[subject.rawValue] == nil ? "Test in" : "One more").font(.system(.title3, weight: .heavy))
+                Text("or \(progress.unlockRequirementText(level, for: subject))").font(.footnote).multilineTextAlignment(.leading)
+            } else {
+                Text(testable ? "Test in again tomorrow, or \(progress.unlockRequirementText(level, for: subject))"
+                              : "Opens after \(progress.unlockRequirementText(level, for: subject))").font(.footnote).multilineTextAlignment(.leading)
             }
         }
+        .foregroundStyle(color)
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
-    // MARK: - Success Content
-
-    private var successContent: some View {
-        VStack(spacing: 24) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 64)).foregroundStyle(.green)
-
-            VStack(spacing: 8) {
-                Text("Correct! 🎉").font(.title.weight(.bold))
-
-                if earnedSeconds == 0 {
-                    Text("No time added — you're at your session cap")
-                        .font(.title3).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                } else {
-                    Text("+\(StreakManager.format(seconds: earnedSeconds)) unlocked")
-                        .font(.title3).foregroundStyle(.secondary)
-                }
-
-                if earnedSeconds < requestedSeconds {
-                    Label(
-                        earnedSeconds == 0
-                            ? "This solve earned \(StreakManager.format(seconds: requestedSeconds)), but your cap is already full."
-                            : "Trimmed from \(StreakManager.format(seconds: requestedSeconds)) by your session cap.",
-                        systemImage: "gauge.with.dots.needle.bottom.50percent"
-                    )
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.blue)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(Color.blue.opacity(0.1), in: Capsule())
-                }
-
-                if hintUsed {
-                    Label("Hint used · 50% time penalty", systemImage: "lightbulb.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.orange)
-                        .padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(Color.orange.opacity(0.1), in: Capsule())
-                }
-            }
-
-            if streaks.doubleOrNothingActive {
-                Label("Double-or-Nothing paid off!", systemImage: "flame.fill")
-                    .foregroundStyle(.orange).fontWeight(.semibold)
-            }
-
-            VStack(spacing: 12) {
-                Button("Solve Another") { startNewProblem() }
-                    .buttonStyle(.borderedProminent)
-                    .tint(selectedSubject.color)
-                    .controlSize(.large)
-
-                if streaks.consecutiveFirstTry >= 2 {
-                    Button("Double or Nothing 🎲") {
-                        streaks.activateDoubleOrNothing()
-                        phase = .idle
-                    }
-                    .buttonStyle(.bordered).tint(.orange)
-                }
-
-                Button("Done for Now") { phase = .idle }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).font(.subheadline)
-            }
+    /// Only when there's something to finish. Otherwise the tile is the button.
+    @ViewBuilder
+    private var nextUp: some View {
+        if engine.hasOpenProblem(subject: subject, level: nextLevel) {
+            Button("Finish the one I started") { start(nextLevel) }.buttonStyle(SolidButton())
         }
-        .padding()
-    }
-
-    // MARK: - Failed Content
-
-    private var failedContent: some View {
-        VStack(spacing: 24) {
-            Image(systemName: "xmark.circle.fill")
-                .font(.system(size: 64)).foregroundStyle(.red)
-
-            VStack(spacing: 8) {
-                Text("Not quite 😔").font(.title.weight(.bold))
-                Text("Streak reset to 0").foregroundStyle(.secondary)
-                if let p = currentProblem {
-                    Text("The answer was \(p.answerDisplay)")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-            }
-
-            // Worked solution (expandable)
-            if let p = currentProblem {
-                workedSolutionCard(for: p)
-            }
-
-            VStack(spacing: 12) {
-                Button("Try Again") { startNewProblem() }
-                    .buttonStyle(.borderedProminent)
-                    .tint(selectedSubject.color)
-                    .controlSize(.large)
-
-                if let p = currentProblem {
-                    NavigationLink {
-                        TechniqueDetailView(technique: p.technique, explanation: p.explanation)
-                    } label: {
-                        Label("Learn \(p.technique)", systemImage: "book.fill")
-                    }
-                    .buttonStyle(.bordered).tint(.purple)
-                }
-
-                Button("Back") { phase = .idle }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).font(.subheadline)
-            }
-        }
-        .padding()
     }
 
     @ViewBuilder
-    private func workedSolutionCard(for problem: MathProblem) -> some View {
-        VStack(spacing: 0) {
-            Button {
-                withAnimation(.spring(response: 0.35)) { showSolution.toggle() }
-            } label: {
-                HStack {
-                    Label("See Worked Solution", systemImage: "function")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.purple)
-                    Spacer()
-                    Image(systemName: showSolution ? "chevron.up" : "chevron.down")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(14)
-                .background(Color.purple.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
-            }
-            .buttonStyle(.plain)
-
-            if showSolution {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(problem.technique.uppercased())
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.purple)
-
-                    MathStepsView(text: problem.explanation, accent: .purple)
-
-                    HStack(spacing: 6) {
-                        Text("Answer:")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        Text(problem.answerDisplay)
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(.purple)
+    private var extras: some View {
+        if screenTime.session == nil, screenTime.hasSelection, screenTime.isAuthorized {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
+                    if diet.quickRepliesLeft > 0 {
+                        Button(action: quickReply) { extra("arrowshape.turn.up.left.fill", "Quick reply", "2 min, \(diet.quickRepliesLeft) left") }
+                            .accessibilityHint("Unlocks for two minutes without a problem. Counts toward your limit.")
                     }
+                    Button { showModes = true } label: { extra("dumbbell.fill", "Modes", "Gym, study, meals") }
                 }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.purple.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .buttonStyle(KeyButton())
+                if quickFailed {
+                    Text("iOS wouldn't schedule the re-lock, so nothing was unlocked. Try again in a moment.")
+                        .font(.subheadline).foregroundStyle(Ink.red)
+                }
+                if diet.appLimits.isEmpty {
+                    Button("Give one app its own limit") { showLimits = true }
+                        .font(.headline).foregroundStyle(Ink.mark).frame(minHeight: 44)
+                }
             }
         }
     }
 
-    // MARK: - Double or Nothing
-
-    private var doubleOrNothingButton: some View {
-        Button { streaks.activateDoubleOrNothing() } label: {
-            HStack {
-                Image(systemName: "die.face.6.fill").foregroundStyle(.orange)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Double or Nothing").fontWeight(.semibold)
-                    Text("Next correct = 2× time. Wrong = streak resets.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
-            .padding(14)
-            .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.orange.opacity(0.3), lineWidth: 1))
+    private func extra(_ symbol: String, _ title: String, _ line: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Image(systemName: symbol).font(.title3).foregroundStyle(Ink.mark).frame(height: 26)
+            Text(title).font(.headline).foregroundStyle(Ink.ink)
+            Text(line).font(.subheadline).foregroundStyle(Ink.soft)
         }
-        .buttonStyle(.plain)
+        .multilineTextAlignment(.leading)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
-    private var doubleOrNothingActiveLabel: some View {
-        HStack {
-            Image(systemName: "flame.fill").foregroundStyle(.orange)
-            Text("Double or Nothing Active — solve to double your time!")
-                .font(.subheadline.weight(.medium)).foregroundStyle(.orange)
+    private func quickReply() {
+        let added = screenTime.grantTime(seconds: min(ScreenDiet.quickSeconds, diet.remainingToday), hardStop: diet.hardStop,
+                                         app: diet.target, stillLocked: Array(diet.appLimits.keys), quick: true)
+        quickFailed = added == 0
+        diet.recordUnlock(added, reason: .message, quick: true)
+        publishNote()
+    }
+
+    // MARK: - Solving
+
+    @ViewBuilder
+    private func solving(_ a: Attempt) -> some View {
+        ProblemCardView(problem: a.problem).padding(.horizontal, 16).padding(.top, 8)
+
+        VStack(alignment: .leading, spacing: 20) {
+            Text(ThinkPrompt.line(for: a.problem))
+                .font(.subheadline).foregroundStyle(Ink.soft)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                Button("Scratch paper", systemImage: "pencil.and.scribble") { showScratch = true }
+                Button(showNudge ? "Hide nudge" : (a.open.nudgeUsed ? "Nudge" : "Nudge, ½ time"), systemImage: "questionmark") { toggleNudge() }
+            }
+            .buttonStyle(LineButton())
+
+            if showNudge {
+                VStack(alignment: .leading, spacing: 6) {
+                    MathText(a.problem.hint, size: 17, design: .serif)
+                }
+                .card(16)
+            }
+
+            AnswerPadView(problem: a.problem,
+                          thinkSeconds: a.problem.level.thinkSeconds,
+                          triesLeft: MathEngine.attemptsAllowed(for: a.problem) - a.open.wrongTries,
+                          onSubmit: { submitted(right: $0) })
+                .id(a.problem.id)
         }
-        .padding(12)
-        .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 20)
+        .padding(.top, 20)
     }
 
     // MARK: - Actions
 
-    private func startProblem(at level: MathLevel, subject: MathSubject) {
-        // Clamp to what's actually unlocked *in this subject*. `selectedLevel` is
-        // sticky across subject switches and survives re-gating, so without this
-        // "Solve Another" could hand out a locked difficulty — e.g. Expert
-        // integrals carried over into a subject where only Basic is open.
-        let effective = min(level, progress.highestUnlocked(for: subject))
-        selectedLevel = effective   // persist so "Solve Another" repeats same level
-        let problem = engine.problem(for: effective, subject: subject)
-        currentProblem = problem
-        showHint = false
-        hintUsed = false
-        showSolution = false
-        withAnimation { phase = .solving }
+    /// What a solve is worth before today's taper and limit.
+    private func pay(_ subject: MathSubject, _ level: MathLevel) -> Int {
+        Int(Double(rewards.seconds(for: subject, level: level))
+            * RewardSettings.share(level: level, highest: progress.highestEver(for: subject)))
     }
 
-    private func startNewProblem() {
-        startProblem(at: selectedLevel, subject: selectedSubject)
+    /// Hard means hard: a subject you've never touched has Basic as its top level.
+    private func countsInOvertime(_ subject: MathSubject, _ level: MathLevel) -> Bool {
+        level >= .advanced && level == progress.highestUnlocked(for: subject)
     }
 
-    private func handleSuccess(firstTry: Bool) {
-        guard let problem = currentProblem else { return }
-
-        // The (subject, level) reward now comes from RewardSettings, which the user
-        // can skew and then lock behind a partner password. The old code applied
-        // subject.timeMultiplier here on top of a level-only base; that scaling is
-        // now baked into RewardSettings.defaultSeconds, so applying it again would
-        // double-discount every non-integral subject.
-        let configuredBase = rewards.seconds(for: problem.subject, level: problem.level)
-        let streakAdjusted = streaks.recordAttempt(level: problem.level,
-                                                  solvedCorrectly: true,
-                                                  firstTry: firstTry,
-                                                  baseSeconds: configuredBase)
-
-        // 50% penalty if the hint was revealed.
-        let hintMultiplier: Double = hintUsed ? 0.5 : 1.0
-
-        // ⚠️ No max(30,...) floor any more. A configured reward of 0 has to stay 0
-        // — that's the whole point of being able to mark a difficulty worthless.
-        // The floor only applies once the award is genuinely nonzero, so a small
-        // reward isn't rounded away to nothing by the hint penalty.
-        let scaled  = Int(Double(streakAdjusted) * hintMultiplier)
-        let seconds = configuredBase == 0 ? 0 : max(30, scaled)
-
-        // ⚠️ Report what was actually granted, not what was computed. maxSeconds
-        // caps the running total, so a user at their cap earns less than `seconds`
-        // — possibly zero. Showing `seconds` here meant the success screen could
-        // promise time that was never added.
-        let granted = screenTime.grantTime(seconds: seconds)
-        earnedSeconds   = granted
-        requestedSeconds = seconds
-
-        progress.recordSolve(level: problem.level, subject: problem.subject, firstTry: firstTry)
-        progress.recordTimeEarned(granted)
-
-        withAnimation(.spring()) { phase = .success }
+    private func start(_ level: MathLevel, testing: Bool = false) {
+        // `level` can be stale after a subject switch, so clamp to what's open here.
+        let testing = testing && level == progress.nextToTest(for: subject)
+            && progress.canTest(subject, on: ScreenTimeManager.dayKey(AppClock.shared.now))
+        let level = testing ? level : min(level, progress.highestUnlocked(for: subject))
+        fileIfNeeded()
+        let (problem, open) = engine.current(subject: subject, level: level)
+        attempt   = Attempt(problem: problem, open: open, testing: testing)
+        testNote  = nil
+        showNudge = open.nudgeUsed
+        drawing   = PKDrawing()
+        earned    = 0
+        worth     = 0
+        withAnimation(.easeOut(duration: 0.2)) { phase = .solving }
     }
 
-    private func handleFailure() {
-        streaks.recordAttempt(level: currentProblem?.level ?? .basic, solvedCorrectly: false, firstTry: false)
-        progress.resetStreak()
-        withAnimation(.spring()) { phase = .failed }
+    private func goHome() {
+        fileIfNeeded()
+        withAnimation(.easeOut(duration: 0.2)) { phase = .home }
+        attempt = nil
     }
 
-    // MARK: - Helpers
-
-    private var subjectDescription: String {
-        switch selectedSubject {
-        case .integrals:   return "Calculus I–III integrals, u-sub, IBP, trig sub + applied"
-        case .derivatives: return "Power rule, chain rule, product rule, trig"
-        case .algebra:     return "Precalc & Algebra 2: logs, systems, polynomials"
-        case .satMath:     return "SAT-style arithmetic, geometry, functions"
-        case .physics:     return "Levels 1–2: algebra-based  ·  Levels 3–4: AP Physics C"
+    private func toggleNudge() {
+        guard var a = attempt else { return }
+        if !a.open.nudgeUsed {
+            a.open.nudgeUsed = true
+            attempt = a
+            engine.update(a.open)
         }
+        withAnimation(.easeOut(duration: 0.2)) { showNudge.toggle() }
+    }
+
+    private func submitted(right: Bool) {
+        guard phase == .solving, var a = attempt else { return }
+        if right { finish(a); return }
+
+        a.open.wrongTries += 1
+        attempt = a
+        if a.open.wrongTries < MathEngine.attemptsAllowed(for: a.problem) {
+            engine.update(a.open)          // saved, so leaving doesn't restore the try
+            return
+        }
+        engine.close(a.problem)
+        engine.learn(a.problem, outcome: .missed)
+        streaks.record(cleanFirstTry: false)
+        progress.recordFailedAttempt(subject: a.problem.subject)
+        if a.testing { test(a, clean: false) }
+        withAnimation(.easeOut(duration: 0.2)) { phase = .missed }
+    }
+
+    private func finish(_ a: Attempt) {
+        let p = a.problem
+        engine.close(p)
+        let full = a.testing ? 0 : pay(p.subject, p.level)
+        worth  = a.open.nudgeUsed ? full / 2 : full
+        let clean = a.firstTry && !a.open.nudgeUsed
+        streaks.record(cleanFirstTry: clean)
+        earned = diet.earn(worth, clean: clean && countsInOvertime(p.subject, p.level))
+        progress.recordSolve(level: p.level, subject: p.subject, firstTry: a.firstTry)
+        if a.testing { test(a, clean: clean) }
+        withAnimation(.easeOut(duration: 0.2)) { phase = .solved }
+    }
+
+    private func test(_ a: Attempt, clean: Bool) {
+        let name = a.problem.level.displayName
+        let opened = progress.recordTest(a.problem.level, subject: a.problem.subject, clean: clean,
+                                         on: ScreenTimeManager.dayKey(AppClock.shared.now))
+        testNote = opened ? "\(name) is open now. From here on it earns time."
+            : clean ? "One more like that and \(name) opens."
+            : "Testing in takes first tries with no nudge. You can try again tomorrow."
+    }
+
+    /// Counts as solid only if it was right the first time, without a nudge, and
+    /// for the right reason.
+    private func file(knewWhy: Bool) {
+        guard var a = attempt, !a.filed else { return }
+        a.filed = true
+        attempt = a
+        engine.learn(a.problem, outcome: a.firstTry && !a.open.nudgeUsed && knewWhy ? .firstTry : .shaky)
+    }
+
+    /// Leaving the "why" unanswered still files the solve, or this kind of
+    /// problem would never come up for review.
+    private func fileIfNeeded() { if phase == .solved { file(knewWhy: false) } }
+
+    private func publishNote() { screenTime.publishShieldNotes(diet.shieldNotes, bedtime: diet.plan.bedtime) }
+}
+
+extension ScreenDiet {
+    /// Shown on the block screen: one line per app with its own limit, and one
+    /// for everything else.
+    var shieldNotes: [String: String] {
+        let n = today.unlocks
+        let used = n == 0 ? "No unlocks yet today." : "\(n) unlock\(n == 1 ? "" : "s") today."
+        func note(_ app: String?) -> String {
+            let left = remaining(for: app)
+            return left > 0 ? "\(used) \(StreakManager.minutes(left)) left." : "\(used) You've used today's limit."
+        }
+        return appLimits.keys.reduce(into: ["": note(nil)]) { $0[$1] = note($1) }
+    }
+}
+
+// MARK: - Clock header
+
+/// The time you have left, as a swipe of highlighter that runs out.
+struct ClockHeader: View {
+    @EnvironmentObject var screenTime: ScreenTimeManager
+    @EnvironmentObject var diet: ScreenDiet
+    @EnvironmentObject var modes: FocusModes
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let s = screenTime.session {
+                running(s)
+            } else if !screenTime.isAuthorized {
+                Text("Nothing's blocked yet").font(.padTitle)
+                Text("Screen Time permission is off, so your apps are open.").foregroundStyle(Ink.soft)
+                Button("Turn it on") { Task { await screenTime.requestAuthorization() } }.buttonStyle(SolidButton())
+            } else if !screenTime.hasSelection {
+                Text("Nothing's blocked yet").font(.padTitle)
+                Text("Choose apps to block in Settings. Until then, this is just practice.").foregroundStyle(Ink.soft)
+            } else if diet.isBedtime {
+                done("Past your bedtime.", "Solving still counts, but nothing unlocks until morning.")
+            } else if diet.remainingToday == 0 {
+                done(diet.target == nil ? "That's your \(diet.allowanceToday / 60) for today." : "That app's done for today.",
+                     diet.isOvertime ? nil : "Anything you solve now is practice.")
+                if diet.isOvertime { overtime }
+            } else {
+                title("Left to unlock today")
+                TimeSwipe(value: Double(diet.remainingToday) / Double(max(1, diet.allowanceToday)),
+                          text: StreakManager.minutes(diet.remainingToday), trailing: "of \(diet.allowanceToday / 60)")
+                if let next { Text(next).font(.subheadline).foregroundStyle(Ink.soft) }
+            }
+        }
+        .foregroundStyle(Ink.ink)
+    }
+
+    private func title(_ t: String) -> some View {
+        HStack(spacing: 10) {
+            Text(t).font(.padTitle).accessibilityAddTraits(.isHeader)
+            if let app = diet.target { BlockedItemLabel(item: screenTime.item(app)).labelStyle(.iconOnly) }
+        }
+    }
+
+    /// "Same tomorrow. Next week it's 54 a day."
+    private var next: String? {
+        let plan = diet.plan(for: diet.target), cal = AppClock.shared.calendar, now = AppClock.shared.now
+        func minutes(_ days: Int) -> Int { plan.allowance(on: cal.date(byAdding: .day, value: days, to: now) ?? now, calendar: cal) / 60 }
+        let today = minutes(0)
+        if minutes(1) < today { return "Tomorrow it's \(minutes(1)) a day." }
+        return minutes(7) < today ? "Same tomorrow. Next week it's \(minutes(7)) a day." : "You're at your goal."
+    }
+
+    @ViewBuilder
+    private func running(_ s: UnlockSession) -> some View {
+        let mode = s.modeID.flatMap { id in modes.modes.first { $0.id == id } }
+        HStack {
+            Text(mode.map { "\($0.name) time" } ?? "Unlocked").font(.padTitle).accessibilityAddTraits(.isHeader)
+            if let app = s.app { BlockedItemLabel(item: screenTime.item(app)).labelStyle(.iconOnly) }
+            Spacer()
+        }
+        TimeSwipe(value: Double(screenTime.timeRemainingSeconds) / Double(max(1, total(s))),
+                  text: s.mode == .wallClock ? screenTime.formattedTimeRemaining
+                                             : "Up to \(StreakManager.minutes(screenTime.timeRemainingSeconds))")
+        if let mode { Text(mode.openIDs.isEmpty ? mode.line : "Only your \(mode.name.lowercased()) apps are open.").foregroundStyle(Ink.soft) }
+        else if s.mode == .activeUse { Text("Only counts while a blocked app is open.").foregroundStyle(Ink.soft) }
+        if s.mode == .activeUse {
+            Text("iOS doesn't say how much you've used, so locking early may not give much back.").font(.subheadline).foregroundStyle(Ink.soft)
+        }
+        Button(mode != nil ? "End early" : s.mode == .activeUse || s.isQuick ? "Lock now" : "Lock now, keep the rest") {
+            let left = screenTime.lockNow()
+            if let id = s.modeID { modes.recordEarlyEnd(id, secondsLeft: left) } else { diet.refund(left, app: s.app, earned: !s.isQuick) }
+        }
+        .buttonStyle(LineButton())
+    }
+    private func total(_ s: UnlockSession) -> Int {
+        s.mode == .activeUse ? s.budgetSeconds : Int(s.deadline.timeIntervalSince(s.armedAt))
+    }
+
+    private func done(_ title: String, _ line: String?) -> some View {
+        VStack(spacing: 8) {
+            Buddy(mood: .asleep)
+            Text(title).font(.padTitle).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
+            if let line { Text(line).foregroundStyle(Ink.soft).multilineTextAlignment(.center) }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var overtime: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Overtime").font(.padHeading)
+                Spacer()
+                Text("\(diet.today.overtime / 60) of \(DietPlan.overtimeMinutes) min").font(.headline).foregroundStyle(Ink.mark)
+            }
+            Text("If you really need more. Your hardest level only (Advanced or Expert), right on the first try, no nudge. It pays a quarter of the usual time.")
+                .foregroundStyle(Ink.soft)
+        }
+        .card()
+    }
+}
+
+/// An app's own icon and name. iOS draws it; we never learn which app it is.
+struct BlockedItemLabel: View {
+    let item: ScreenTimeManager.Item?
+    var body: some View {
+        switch item {
+        case .app(let t):      Label(t)
+        case .category(let t): Label(t)
+        case .web(let t):      Label(t)
+        case nil:              Label("App", systemImage: "app.fill")
+        }
+    }
+}
+
+// MARK: - Claim
+
+/// "Do you still want it?" Solving earns the option, not the unlock.
+struct ClaimPanel: View {
+    @EnvironmentObject var screenTime: ScreenTimeManager
+    @EnvironmentObject var diet: ScreenDiet
+    @EnvironmentObject var progress: UserProgress
+    /// True on the home screen, for time earned earlier today.
+    var isWaiting = false
+    var onDone: () -> Void = {}
+
+    @State private var reason: UnlockReason?
+    @State private var short = true
+    @State private var failed = false
+    @State private var pause = 20
+    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    /// Offer a short unlock whenever there's more than that to take.
+    private var full: Int { min(diet.claimable, max(0, screenTime.maxSeconds - screenTime.activeSecondsRemaining)) }
+    private var amount: Int { short && full > 300 ? 300 : full }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Heading("Still need your phone?")
+            Text("You've got \(StreakManager.minutes(diet.claimable)) earned.").foregroundStyle(Ink.soft)
+            if full == 0 || !screenTime.canAddTime(for: diet.target) {
+                Text("You already have time running. This will be here when it's done, until midnight.")
+                    .font(.subheadline).foregroundStyle(Ink.soft)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(UnlockReason.allCases, id: \.self) { r in
+                        Button { reason = r } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: reason == r ? "checkmark.square.fill" : "square")
+                                    .font(.title3).foregroundStyle(reason == r ? Ink.mark : Ink.soft)
+                                Text(r.rawValue)
+                                Spacer()
+                            }
+                            .foregroundStyle(Ink.ink)
+                            .frame(minHeight: 44)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(reason == r ? .isSelected : [])
+                    }
+                }
+                if full > 300, reason != nil {
+                    Picker("How long", selection: $short) {
+                        Text("5 min").tag(true)
+                        Text("All \(StreakManager.minutes(full))").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                if reason == .habit {
+                    Text("Honest. Your \(StreakManager.minutes(diet.claimable)) will keep until midnight.")
+                        .font(.subheadline).foregroundStyle(Ink.ink)
+                    Button("Stay locked", action: stay).buttonStyle(SolidButton())
+                    Button(pause > 0 ? "Unlock anyway (\(pause))" : "Unlock anyway", action: unlock)
+                        .buttonStyle(LineButton()).disabled(pause > 0).monospacedDigit()
+                } else {
+                    Button(reason == nil ? "Unlock" : "Unlock \(StreakManager.minutes(amount))", action: unlock)
+                        .buttonStyle(SolidButton()).disabled(reason == nil)
+                    if !isWaiting { Button("Stay locked", action: stay).buttonStyle(LineButton()) }
+                }
+                if failed {
+                    Text("iOS wouldn't schedule the re-lock, so nothing was unlocked and no time was used. Try again in a moment.")
+                        .font(.subheadline).foregroundStyle(Ink.red)
+                }
+            }
+        }
+        .onReceive(tick) { _ in if reason == .habit, pause > 0 { pause -= 1 } }
+    }
+
+    private func unlock() {
+        failed = false
+        guard let reason else { return }
+        let added = screenTime.grantTime(seconds: amount, hardStop: diet.hardStop,
+                                         app: diet.target, stillLocked: Array(diet.appLimits.keys))
+        guard added > 0 else { failed = true; return }
+        diet.recordUnlock(added, reason: reason)
+        progress.recordTimeEarned(added)
+        screenTime.publishShieldNotes(diet.shieldNotes, bedtime: diet.plan.bedtime)
+        self.reason = nil
+        onDone()
+    }
+
+    private func stay() {
+        diet.keepLocked()
+        reason = nil
+        onDone()
+    }
+}
+
+/// On the home screen, earned time is one line until you want it.
+private struct WaitingTime: View {
+    @EnvironmentObject var diet: ScreenDiet
+    @State private var open = false
+    var body: some View {
+        if open { ClaimPanel(isWaiting: true, onDone: { open = false }).card() } else {
+            Button { withAnimation(.easeOut(duration: 0.2)) { open = true } } label: {
+                HStack {
+                    Text("\(StreakManager.minutes(diet.claimable)) earned").font(.headline)
+                    Spacer()
+                    Text("Use it").font(.headline).foregroundStyle(Ink.mark)
+                }
+                .foregroundStyle(Ink.ink).padding(16)
+            }
+            .buttonStyle(KeyButton())
+        }
+    }
+}
+
+// MARK: - After solving
+
+struct SolvedView: View {
+    let problem: MathProblem
+    let earned: Int
+    let worth: Int
+    var testNote: String? = nil
+    /// Called once, with whether they knew why it worked.
+    let onPick: (Bool) -> Void
+    let another: () -> Void
+    let done: () -> Void
+
+    @EnvironmentObject var screenTime: ScreenTimeManager
+    @EnvironmentObject var diet: ScreenDiet
+    @State private var picked: String?
+    @State private var choices: [String] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("Yep.").font(.largeTitle.weight(.heavy)).foregroundStyle(Ink.ink)
+                MathText(problem.answerDisplay, size: 30, weight: .bold, color: Ink.onMark)
+                    .padding(.horizontal, 6).background(Ink.mark, in: .rect(cornerRadius: 6))
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Correct. The answer is \(problem.answerDisplay)")
+
+            VStack(alignment: .leading, spacing: 4) {
+                Heading(picked == nil ? "What made that work?" : (picked == problem.idea ? "Exactly." : "Not quite. It was this:"))
+                if let picked {
+                    IdeaView(problem: problem)
+                    if picked != problem.idea {
+                        MathText("You picked: \(picked)", size: 15, design: .default, color: Ink.soft).padding(.top, 4)
+                    }
+                } else {
+                    VStack(spacing: 10) {
+                        ForEach(choices, id: \.self) { c in
+                            Button { pick(c) } label: {
+                                MathText(c, size: 17, design: .serif)
+                                    .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                                    .padding(12)
+                            }
+                            .buttonStyle(KeyButton())
+                        }
+                    }
+                    .padding(.top, 8)
+                }
+            }
+
+            if picked != nil {
+                StepsView(problem: problem)
+                Rule()
+                if !screenTime.isAuthorized || !screenTime.hasSelection {
+                    Text("Nothing's blocked yet, so there's nothing to unlock. You can pick apps in Settings.").foregroundStyle(Ink.soft)
+                } else if earned > 0, diet.claimable > 0 {
+                    ClaimPanel(onDone: done).card()
+                } else {
+                    Text(testNote ?? noTimeReason).font(testNote == nil ? .subheadline : .headline).foregroundStyle(testNote == nil ? Ink.soft : Ink.ink)
+                }
+                Button("Next problem", action: another).buttonStyle(LineButton())
+                Button("Done", action: done).font(.headline).foregroundStyle(Ink.soft)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 24)
+        .onAppear { if choices.isEmpty { choices = MathEngine.shared.ideaChoices(for: problem) } }
+    }
+
+    private func pick(_ c: String) {
+        withAnimation(.easeOut(duration: 0.2)) { picked = c }
+        onPick(c == problem.idea)
+    }
+
+    private var noTimeReason: String {
+        if worth == 0 { return "This level doesn't earn time any more. Try a harder one." }
+        if diet.isBedtime { return "Past bedtime, so this one was for practice." }
+        if diet.isOvertime && earned == 0 { return "In overtime, only your hardest level counts (Advanced or Expert), first try, no nudge." }
+        if diet.remainingToday == 0 { return "Today's limit is used up, so this one was for practice." }
+        return "You already have all the time you can hold right now."
+    }
+}
+
+struct MissedView: View {
+    let problem: MathProblem
+    let another: () -> Void
+    let done: () -> Void
+
+    /// Long enough to read the solution, so guessing isn't the fast way through.
+    @State private var wait = 15
+    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Missed it. The answer is").font(.headline).foregroundStyle(Ink.red)
+                MathText(problem.answerDisplay, size: 30, weight: .semibold)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Heading("What makes it work")
+                IdeaView(problem: problem)
+            }
+            StepsView(problem: problem)
+            Text("You'll get another one like this soon, with different numbers.")
+                .font(.subheadline).foregroundStyle(Ink.soft)
+            Button(wait > 0 ? "Read it through first (\(wait))" : "Next problem", action: another)
+                .buttonStyle(SolidButton()).disabled(wait > 0).monospacedDigit()
+            Button("Done", action: done).font(.headline).foregroundStyle(Ink.soft)
+                .frame(maxWidth: .infinity, minHeight: 44).disabled(wait > 0)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 24)
+        .onReceive(tick) { _ in if wait > 0 { wait -= 1 } }
+    }
+}
+
+/// The principle, and why it holds.
+struct IdeaView: View {
+    let problem: MathProblem
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            MathText(problem.idea, size: 20, weight: .semibold)
+            MathText(problem.why, size: 17)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct StepsView: View {
+    let problem: MathProblem
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Heading("Worked out")
+            MathStepsView(text: problem.explanation)
+        }
+    }
+}
+
+// MARK: - Think prompts
+
+/// A question to hold in your head before reaching for the keypad. General on
+/// purpose: it's about how to start, and never about this problem's method.
+enum ThinkPrompt {
+    static func line(for p: MathProblem) -> String {
+        let lines: [String]
+        switch p.subject {
+        case .physics:
+            lines = ["Before any numbers: draw it. What changes, and what stays the same?",
+                     "Say what's happening in one plain sentence. Which law does that sound like?",
+                     "Guess first: should the answer be big or small, positive or negative?",
+                     "What would happen if one of these numbers were zero, or enormous?",
+                     "List what pushes, pulls or twists, and what's doing it."]
+        case .integrals, .derivatives:
+            lines = ["Don't compute yet. What kind of expression is this, and what made it?",
+                     "Picture the graph. Roughly how big should the answer be?",
+                     "Is anything here odd, even, or the derivative of something else?",
+                     "Which two methods could work? Which one leaves less mess?"]
+        case .algebra, .satMath:
+            lines = ["What is it really asking for? You may not need x itself.",
+                     "Estimate first. What answer would surprise you?",
+                     "Is there a way to do this without all the steps?",
+                     "What stays true no matter what the numbers are?"]
+        }
+        return lines[Int(ProblemScheduler.hash(p.displayPrimary) % UInt64(lines.count))]
     }
 }

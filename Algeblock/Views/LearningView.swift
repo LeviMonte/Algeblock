@@ -5,524 +5,179 @@
 
 import SwiftUI
 
-// MARK: - Learning View
-
 struct LearningView: View {
-    @EnvironmentObject var progress: UserProgress
-    @AppStorage("mg_selectedSubject") private var selectedSubjectRaw: String = MathSubject.integrals.rawValue
-    private var selectedSubject: MathSubject { MathSubject(rawValue: selectedSubjectRaw) ?? .integrals }
-
-    private var filteredTopics: [LearningTopic] {
-        LearningTopic.all.filter { $0.subject == selectedSubject }
-    }
+    @AppStorage("mg_selectedSubject") private var subjectRaw = MathSubject.integrals.rawValue
+    private var subject: MathSubject { MathSubject(rawValue: subjectRaw) ?? .integrals }
 
     var body: some View {
         NavigationStack {
-            List(filteredTopics) { topic in
-                NavigationLink {
-                    TopicDetailView(topic: topic)
-                } label: {
-                    TopicRowView(topic: topic)
-                }
-            }
-            .listStyle(.insetGrouped)
-            .navigationTitle("Learn")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { subjectDropdown }
-            }
-        }
-    }
-
-    private var subjectDropdown: some View {
-        Menu {
-            ForEach(MathSubject.allCases, id: \.rawValue) { subject in
-                Button {
-                    selectedSubjectRaw = subject.rawValue
-                } label: {
-                    if selectedSubject == subject {
-                        Label("\(subject.icon)  \(subject.rawValue)", systemImage: "checkmark")
-                    } else {
-                        Text("\(subject.icon)  \(subject.rawValue)")
+            List {
+                ForEach(MathLevel.allCases, id: \.self) { level in
+                    let topics = LearningTopic.all.filter { $0.subject == subject && $0.level == level }
+                    if !topics.isEmpty {
+                        Section(level.displayName) {
+                            ForEach(topics) { t in
+                                NavigationLink { TopicDetailView(topic: t) } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(t.name).font(.headline)
+                                        MathText(t.subtitle, size: 15, design: .default, color: Ink.soft)
+                                    }
+                                    .padding(.vertical, 4)
+                                }
+                            }
+                        }
+                        .listRowBackground(Ink.sheet)
                     }
                 }
             }
-        } label: {
-            HStack(spacing: 5) {
-                Text(selectedSubject.icon).font(.system(size: 13, design: .serif))
-                Text(selectedSubject.shortName).font(.subheadline.weight(.semibold))
-                Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
-            }
-            .foregroundStyle(selectedSubject.color)
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(selectedSubject.color.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+            .onPaper()
+            .navigationTitle("Learn")
+            .safeAreaInset(edge: .top, spacing: 0) { SubjectStrip(subjectRaw: $subjectRaw).padding(.horizontal, 20).background(Ink.paper) }
         }
     }
 }
 
-// MARK: - Topic Row
-
-struct TopicRowView: View {
-    let topic: LearningTopic
-
-    var body: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(topic.color.opacity(0.15))
-                    .frame(width: 44, height: 44)
-                Text(topic.icon).font(.title3)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(topic.name).font(.headline)
-                Text(topic.subtitle).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Text("L\(topic.level.rawValue)")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(topic.color)
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(topic.color.opacity(0.1), in: Capsule())
-        }
-        .padding(.vertical, 4)
-    }
-}
-
-// MARK: - Topic Detail (rich layout)
+// MARK: - One topic
 
 struct TopicDetailView: View {
     let topic: LearningTopic
     @State private var showAllExamples = false
+    @State private var practice: [MathProblem] = []
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-
-                // ── Header ──────────────────────────────────
-                headerCard
-
-                // ── Key Insight ──────────────────────────────
+            VStack(alignment: .leading, spacing: 32) {
                 if !topic.keyInsight.isEmpty {
-                    insightCallout
+                    MathText(topic.keyInsight, size: 21, weight: .semibold)
                 }
 
-                // ── Formula ──────────────────────────────────
-                formulaBox
+                MathText(topic.formula, size: 19)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(18)
+                    .background(Ink.sheet, in: .rect(cornerRadius: 20))
 
-                // ── Why It Works ─────────────────────────────
-                if !topic.whyItWorks.isEmpty {
-                    whyItWorksSection
+                if !topic.whyItWorks.isEmpty { block("Why it works", topic.whyItWorks) }
+                block("When to use it", topic.whenToUse)
+                examples
+                if !topic.commonMistakes.isEmpty { mistakes }
+
+                // A malformed link must not crash the tab, so no force unwrap.
+                if !topic.videoURL.isEmpty, let url = URL(string: topic.videoURL) {
+                    Link(destination: url) { Label("Watch a video on this", systemImage: "play.rectangle") }
+                        .font(.headline)
                 }
-
-                // ── When to Use ──────────────────────────────
-                whenToUseSection
-
-                // ── Worked Examples ──────────────────────────
-                workedExamplesSection
-
-                // ── Common Mistakes ──────────────────────────
-                if !topic.commonMistakes.isEmpty {
-                    commonMistakesSection
-                }
-
-                // ── Video Resource ───────────────────────────
-                if !topic.videoURL.isEmpty {
-                    videoLinkButton
-                }
-
-                // ── Practice Problems ────────────────────────
-                practiceSection
+                tryIt
             }
-            .padding()
+            .padding(20)
+            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
+        .onPaper()
         .navigationTitle(topic.name)
         .navigationBarTitleDisplayMode(.inline)
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
     }
 
-    // MARK: Header
+    private func block(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Heading(title)
+            MathText(text, size: 17, design: .default)
+        }
+    }
 
-    private var headerCard: some View {
-        HStack(spacing: 14) {
-            Text(topic.icon)
-                .font(.system(size: 40))
-                .frame(width: 60, height: 60)
-                .background(topic.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(topic.name).font(.title2.weight(.bold))
-                Text(topic.subtitle).font(.subheadline).foregroundStyle(.secondary)
-                HStack(spacing: 6) {
-                    Text(topic.level.emoji + " " + topic.level.displayName)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(topic.color)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(topic.color.opacity(0.1), in: Capsule())
-                    Text(topic.subject.rawValue)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+    private var examples: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Heading("Worked examples")
+            example(topic.workedExampleProblem, topic.workedExampleSteps)
+            if showAllExamples {
+                ForEach(topic.extraExamples.indices, id: \.self) { i in
+                    Rule()
+                    example(topic.extraExamples[i].problem, topic.extraExamples[i].solution)
                 }
-            }
-            Spacer()
-        }
-        .padding()
-        .background(.background, in: RoundedRectangle(cornerRadius: 16))
-    }
-
-    // MARK: Key Insight callout
-
-    private var insightCallout: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "lightbulb.fill")
-                .foregroundStyle(.yellow)
-                .font(.title3)
-                .frame(width: 28)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Key Insight")
-                    .font(.caption.weight(.semibold))
-                    .textCase(.uppercase)
-                    .foregroundStyle(.secondary)
-                Text(topic.keyInsight)
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
+            } else if !topic.extraExamples.isEmpty {
+                Button("Show \(topic.extraExamples.count) more") { withAnimation { showAllExamples = true } }
+                    .font(.headline).frame(minHeight: 44)
             }
         }
-        .padding()
-        .background(Color.yellow.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.yellow.opacity(0.3), lineWidth: 1))
     }
 
-    // MARK: Formula
-
-    private var formulaBox: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            LearnSectionHeader("Formula")
-            Text(topic.formula)
-                .font(.system(size: 17, design: .serif))
-                .padding()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(topic.color.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(topic.color.opacity(0.2), lineWidth: 1))
-        }
-        .padding()
-        .background(.background, in: RoundedRectangle(cornerRadius: 16))
-    }
-
-    // MARK: Why It Works
-
-    private var whyItWorksSection: some View {
+    private func example(_ problem: String, _ steps: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "brain").foregroundStyle(topic.color)
-                LearnSectionHeader("Why It Works")
-            }
-            Text(topic.whyItWorks)
-                .font(.body)
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
+            MathText(problem, size: 19, weight: .medium)
+            MathStepsView(text: steps)
         }
-        .padding()
-        .background(.background, in: RoundedRectangle(cornerRadius: 16))
     }
 
-    // MARK: When to Use
-
-    private var whenToUseSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            LearnSectionHeader("When to Use")
-            Text(topic.whenToUse)
-                .font(.body)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding()
-        .background(.background, in: RoundedRectangle(cornerRadius: 16))
-    }
-
-    // MARK: Worked Examples
-
-    private var workedExamplesSection: some View {
+    private var mistakes: some View {
         VStack(alignment: .leading, spacing: 12) {
-            LearnSectionHeader("Worked Examples")
-
-            // Primary example always shown.
-            //
-            // Its first line is the problem statement (same convention the extra
-            // examples store as a separate field), so split it out — otherwise
-            // Example 1 rendered the problem as if it were the first solution
-            // step while Examples 2+ showed it as a heading. Same content, two
-            // different layouts, on the same screen.
-            ExampleCard(
-                label: "Example 1",
-                content: topic.workedExampleSteps,
-                color: topic.color,
-                problem: topic.workedExampleProblem
-            )
-
-            // Extra examples with Show/Hide toggle
-            if !topic.extraExamples.isEmpty {
-                if showAllExamples {
-                    ForEach(Array(topic.extraExamples.enumerated()), id: \.offset) { i, ex in
-                        ExampleCard(label: "Example \(i + 2)", content: ex.solution, color: topic.color, problem: ex.problem)
-                    }
-                    Button("Hide Extra Examples") {
-                        withAnimation { showAllExamples = false }
-                    }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(topic.color)
-                } else {
-                    Button {
-                        withAnimation { showAllExamples = true }
-                    } label: {
-                        HStack {
-                            Image(systemName: "plus.circle.fill").foregroundStyle(topic.color)
-                            Text("Show \(topic.extraExamples.count) More Example\(topic.extraExamples.count == 1 ? "" : "s")")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(topic.color)
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity)
-                        .background(topic.color.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
-                    }
-                    .buttonStyle(.plain)
+            Heading("Easy mistakes")
+            ForEach(topic.commonMistakes.indices, id: \.self) { i in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: "xmark").font(.footnote.bold()).foregroundStyle(Ink.red)
+                    MathText(topic.commonMistakes[i], size: 17, design: .default)
                 }
+                .accessibilityElement(children: .combine)
             }
         }
-        .padding()
-        .background(.background, in: RoundedRectangle(cornerRadius: 16))
     }
 
-    // MARK: Common Mistakes
+    // MARK: Practice
 
-    private var commonMistakesSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
-                LearnSectionHeader("Common Mistakes")
-            }
-            ForEach(Array(topic.commonMistakes.enumerated()), id: \.offset) { _, mistake in
-                HStack(alignment: .top, spacing: 10) {
-                    Text("✗")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.red)
-                        .padding(.top, 2)
-                    Text(mistake)
-                        .font(.subheadline)
-                        .fixedSize(horizontal: false, vertical: true)
+    /// ⚠️ These are taken out of circulation when shown. Before, the Learn tab
+    /// displayed the answers to the very problems the Solve tab paid for.
+    private var tryIt: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Heading("Try it")
+            ForEach(practice) { PracticeRow(problem: $0) }
+            Button(practice.isEmpty ? "Give me three problems" : "Three more") {
+                withAnimation {
+                    practice = MathEngine.shared.practice(topic: topic.technique, subject: topic.subject, level: topic.level, count: 3)
                 }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.red.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
             }
-        }
-        .padding()
-        .background(.background, in: RoundedRectangle(cornerRadius: 16))
-    }
-
-    // MARK: Video Link
-
-    private var videoLinkButton: some View {
-        Link(destination: URL(string: topic.videoURL)!) {
-            HStack(spacing: 12) {
-                Image(systemName: "play.rectangle.fill")
-                    .font(.title2)
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .background(Color.red, in: RoundedRectangle(cornerRadius: 10))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Watch on YouTube")
-                        .font(.subheadline.weight(.semibold))
-                    Text("Khan Academy / 3Blue1Brown")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "arrow.up.right")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding()
-            .background(.background, in: RoundedRectangle(cornerRadius: 16))
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: Practice Problems
-
-    private var practiceSection: some View {
-        let problems = MathEngine.shared.problems(for: topic.level, subject: topic.subject)
-            .filter { $0.technique == topic.technique }
-        return Group {
-            if !problems.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    LearnSectionHeader("Practice Problems")
-                    ForEach(problems) { problem in
-                        PracticeProblemRow(problem: problem)
-                    }
-                }
-                .padding()
-                .background(.background, in: RoundedRectangle(cornerRadius: 16))
-            }
+            .buttonStyle(LineButton())
+            Text("Practice here doesn't earn time.").font(.footnote).foregroundStyle(Ink.soft)
         }
     }
 }
 
-// MARK: - Example Card
-
-struct ExampleCard: View {
-    let label: String
-    let content: String
-    let color: Color
-    var problem: String = ""
+private struct PracticeRow: View {
+    let problem: MathProblem
+    @State private var shown = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // Label sits on its own row. It used to share a row with the problem
-            // statement under `.lineLimit(1)`, so anything longer than a few
-            // characters — which is most of them — was truncated to "∫₀² (3x²…".
-            Text(label)
-                .font(.caption.weight(.bold))
-                .foregroundStyle(color)
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(color.opacity(0.12), in: Capsule())
-
-            if !problem.isEmpty {
-                Text(problem)
-                    .font(.system(size: 17, design: .serif))
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Divider()
+        VStack(alignment: .leading, spacing: 14) {
+            ProblemCardView(problem: problem)
+            if shown {
+                MathText(problem.answerDisplay, size: 22, weight: .semibold)
+                MathText(problem.why, size: 16)
+                MathStepsView(text: problem.explanation)
+            } else {
+                Button("Show the answer") { withAnimation { shown = true } }.font(.headline).frame(minHeight: 44)
             }
-
-            MathStepsView(text: content, accent: color)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.gray.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        .padding(.bottom, 12)
     }
 }
 
-// MARK: - Math Steps
+// MARK: - Steps
 
-/// Renders a multi-line worked solution one step per row.
-///
-/// Two problems with the old `Text(content)` blob:
-///
-/// 1. **Monospaced.** These strings are full of Unicode math — ∫₀², xⁿ⁺¹, √,
-///    −, · — and monospaced system faces don't carry most of those glyphs, so
-///    each one silently fell back to a proportional face. The result was a
-///    supposedly fixed-width block with wandering baselines and column widths.
-///    Serif is what the rest of the app already uses for math (the integral
-///    card, the formula box), and it has the glyphs.
-///
-/// 2. **Wrapping was ambiguous.** A single Text with embedded newlines renders
-///    a wrapped continuation exactly like a new step, so a long line looked
-///    like two steps. Laying each step out as its own row with a hanging indent
-///    makes the distinction visible.
+/// A worked solution, one numbered line per step, so a line that wraps can't be
+/// mistaken for two steps.
 struct MathStepsView: View {
     let text: String
-    var accent: Color = .secondary
 
     private var steps: [String] {
-        text.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
+        text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Circle()
-                        .fill(accent.opacity(0.35))
-                        .frame(width: 4, height: 4)
-                        .offset(y: -4)
-                    Text(step)
-                        .font(.system(size: 15, design: .serif))
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text("\(i + 1)").font(.footnote.monospacedDigit()).foregroundStyle(Ink.soft).frame(width: 14, alignment: .trailing)
+                    MathText(step, size: 17).frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .accessibilityElement(children: .combine)
             }
         }
-    }
-}
-
-// MARK: - Practice Problem Row
-
-struct PracticeProblemRow: View {
-    let problem: MathProblem
-    @State private var expanded = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(.spring(response: 0.3)) { expanded.toggle() }
-            } label: {
-                HStack {
-                    Text(problem.displayPrimary)
-                        .font(.system(size: 16, design: .serif))
-                        .lineLimit(2)
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(14)
-            }
-            .buttonStyle(.plain)
-
-            if expanded {
-                Divider()
-                VStack(alignment: .leading, spacing: 8) {
-                    MathStepsView(text: problem.explanation, accent: .indigo)
-                    HStack(spacing: 6) {
-                        Text("Answer:").font(.caption).foregroundStyle(.secondary)
-                        Text(problem.answerDisplay)
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.indigo)
-                    }
-                }
-                .padding(14)
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-        .background(Color.gray.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.gray.opacity(0.15), lineWidth: 1))
-    }
-}
-
-// MARK: - Technique Detail (from failure screen deep-link)
-
-struct TechniqueDetailView: View {
-    let technique: String
-    let explanation: String
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("How to: \(technique)")
-                    .font(.title3.weight(.bold))
-                MathStepsView(text: explanation, accent: .purple)
-                    .padding()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-            }
-            .padding()
-        }
-        .navigationTitle(technique)
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-// MARK: - Section Header
-
-struct LearnSectionHeader: View {
-    let title: String
-    init(_ title: String) { self.title = title }
-    var body: some View {
-        Text(title)
-            .font(.caption.weight(.semibold))
-            .textCase(.uppercase)
-            .foregroundStyle(.secondary)
     }
 }

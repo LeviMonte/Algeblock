@@ -4,7 +4,6 @@
 //
 
 import Foundation
-import SwiftUI
 
 // MARK: - MathSubject
 
@@ -22,16 +21,6 @@ enum MathSubject: String, CaseIterable, Codable {
         }
     }
 
-    var icon: String {
-        switch self {
-        case .integrals:   return "∫"
-        case .derivatives: return "∂"
-        case .algebra:     return "𝑥²"
-        case .satMath:     return "📐"
-        case .physics:     return "⚛️"
-        }
-    }
-
     /// Multiplier applied to level base time for this subject.
     var timeMultiplier: Double {
         switch self {
@@ -43,15 +32,6 @@ enum MathSubject: String, CaseIterable, Codable {
         }
     }
 
-    var color: Color {
-        switch self {
-        case .integrals:   return .indigo
-        case .derivatives: return .blue
-        case .algebra:     return .green
-        case .satMath:     return .orange
-        case .physics:     return .cyan
-        }
-    }
 }
 
 // MARK: - MathCategory
@@ -82,15 +62,6 @@ enum MathLevel: Int, CaseIterable, Comparable, Codable {
         }
     }
 
-    var emoji: String {
-        switch self {
-        case .basic:        return "🌱"
-        case .intermediate: return "🔥"
-        case .advanced:     return "⚡️"
-        case .expert:       return "💎"
-        }
-    }
-
     /// Base time (seconds) before subject multiplier and streak multiplier.
     var baseTimeSeconds: Int {
         switch self {
@@ -109,38 +80,41 @@ enum MathLevel: Int, CaseIterable, Comparable, Codable {
         case .expert:       return 100
         }
     }
+
+    /// Seconds before an answer can be submitted. Long enough that you have to
+    /// read the problem and can't rapid-fire guesses, short enough that nobody
+    /// who is actually working it out ever notices.
+    var thinkSeconds: Int {
+        switch self {
+        case .basic:        return 5
+        case .intermediate: return 10
+        case .advanced:     return 15
+        case .expert:       return 20
+        }
+    }
 }
 
 // MARK: - AnswerType
 
-enum AnswerType {
+enum AnswerType: Equatable {
     case integer(Int)
     case fraction(Int, Int)
-    case decimal(String)
-
-    var inputDigits: [String] {
-        switch self {
-        case .integer(let n):           return String(abs(n)).map { String($0) }
-        case .fraction(let num, let den): return (String(abs(num)) + String(abs(den))).map { String($0) }
-        case .decimal(let s):           return s.filter { $0.isNumber }.map { String($0) }
-        }
-    }
-
-    var digitBudget: Int { inputDigits.count * 2 }
+    /// Multiple choice: the options as displayed, and which one is right.
+    case choice([String], Int)
 
     var displayString: String {
         switch self {
-        case .integer(let n):             return String(n)
-        case .fraction(let num, let den): return "\(num)/\(den)"
-        case .decimal(let s):             return s
+        case .integer(let n):             return Rat(n).s
+        case .fraction(let num, let den): return Rat(num, den).s
+        case .choice(let options, let i): return options[i]
         }
     }
 
-    var isNegative: Bool {
+    var numeric: Rat? {
         switch self {
-        case .integer(let n):    return n < 0
-        case .fraction(let n,_): return n < 0
-        case .decimal(let s):    return s.hasPrefix("-")
+        case .integer(let n):             return Rat(n)
+        case .fraction(let num, let den): return Rat(num, den)
+        case .choice:                     return nil
         }
     }
 }
@@ -162,6 +136,12 @@ struct MathProblem: Identifiable {
     let hint: String
     let subject: MathSubject
 
+    /// Which kind of problem this is, for spaced review. Empty for hand-made ones.
+    let templateID: String
+    /// The principle it turns on, and why that principle works. Shown after.
+    let idea: String
+    let why: String
+
     init(
         displayPrimary: String,
         lowerBound: String,
@@ -172,7 +152,10 @@ struct MathProblem: Identifiable {
         technique: String,
         explanation: String,
         hint: String,
-        subject: MathSubject = .integrals   // default keeps existing 114 problems unchanged
+        subject: MathSubject = .integrals,
+        templateID: String = "",
+        idea: String = "",
+        why: String = ""
     ) {
         self.displayPrimary  = displayPrimary
         self.lowerBound      = lowerBound
@@ -184,11 +167,30 @@ struct MathProblem: Identifiable {
         self.explanation     = explanation
         self.hint            = hint
         self.subject         = subject
+        self.templateID      = templateID
+        self.idea            = idea
+        self.why             = why
     }
 
-    var answerDisplay: String  { answerType.displayString }
-    var inputDigits:  [String] { answerType.inputDigits }
-    var digitBudget:  Int      { answerType.digitBudget }
-    var isNegative:   Bool     { answerType.isNegative }
-    var fullDisplay:  String   { "\(displayPrimary)  [\(lowerBound) → \(upperBound)]" }
+    var answerDisplay: String { answerType.displayString }
+
+    enum Grade { case right, rounded, wrong }
+
+    /// `rounded`: a correctly rounded decimal, like 213.33 for 640/3. That's
+    /// knowing the answer, so it asks for the fraction and doesn't cost a try.
+    func grade(_ typed: String) -> Grade {
+        if isCorrect(typed) { return .right }
+        guard let want = answerType.numeric, !want.isInt, let got = Rat.parse(typed),
+              let dot = typed.firstIndex(of: "."), !typed.contains("/") else { return .wrong }
+        let places = typed.distance(from: dot, to: typed.endIndex) - 1
+        guard places >= 1 else { return .wrong }
+        let miss = abs(Double(want.n) / Double(want.d) - Double(got.n) / Double(got.d))
+        return miss <= 0.5 * pow(10, -Double(places)) + 1e-9 ? .rounded : .wrong
+    }
+
+    /// Grades typed input. Any equal value counts: 6/8 and 0.75 both match 3/4.
+    func isCorrect(_ typed: String) -> Bool {
+        guard let want = answerType.numeric, let got = Rat.parse(typed) else { return false }
+        return want == got
+    }
 }

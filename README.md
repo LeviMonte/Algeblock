@@ -1,39 +1,43 @@
 # Algeblock
 
-**Earn your screen time by solving math problems.**
+**Solve first. Then decide if you still want your phone.**
 
-Algeblock uses Apple's Screen Time API (FamilyControls) to block apps you choose. When you try to open an app, a solve screen appears where you must answer a calculus, algebra, or physics problem to gain screentime and unlock it. The harder the problem, the more time you earn.
+Algeblock blocks the apps you pick, using Apple's Screen Time. To open one, you solve a math or physics problem. The point isn't to earn as much time as you can. It's to need less of it every week, and to get better at the math on the way.
 
----
+## What it does
 
-## Features
+**Less screen time**
+- Pick how many minutes a day you want now, and the goal you want to reach. It gets there a little each week.
+- Give any app its own minutes and its own goal.
+- After you solve one, it asks what you need your phone for. "Just bored" is an option.
+- Making anything stricter is instant. Making it looser takes a day.
+- Overtime: once your time is used up, your hardest level can still earn a little. First try only, a quarter of the usual time, 10 minutes a day at most.
+- Quick replies: two minutes to answer someone, three times a day, no problem needed. They count toward the limit.
+- Gym, Study and Meal modes keep the distracting stuff locked and don't use your minutes.
+- Music, maps and anything else you choose can stay open all the time.
 
-- **5 subjects**: Integrals, Derivatives, Algebra, SAT Math, AP Physics
-- **4 difficulty levels** per subject, each unlocked by solves at the level below it — 5 Basic opens Intermediate, 8 Intermediate opens Advanced, 10 Advanced opens Expert. Grinding easy problems no longer unlocks the hard ones, and progress is tracked per subject
-- **200+ problems** with digit-by-digit input (no guessing)
-- **Hint system** with time penalty for using hints
-- **Hide question types** (optional): turn off the "Trig Sub" / "u-Substitution" label so you have to work out the approach yourself
-- **Worked solution** shown on failure so you can learn
-- **Streak tracking**: consecutive first-try solves earn bonus time
-- **Learn tab**: explanations, worked examples, common mistakes, and video links per topic
-- **Timer behavior (optional)**: earned time either counts down continuously from the moment you solve, or — if you flip the "only count down while using apps" setting — only depletes while you're actually in a blocked app
-- **Report a problem** opens Mail pre-filled with problem context (OR JUST USE THIS GITHUB)
+**Better at math**
+- 200,000 problems of 341 kinds: algebra, SAT math, derivatives, integrals and physics, up to AP Physics C, multivariable calculus and differential equations. All of them can be done without a calculator.
+- You never get the same problem twice.
+- It doesn't tell you which method to use. After you solve it, you'll see what made it work.
+- Kinds you miss come back later with different numbers.
+- Four levels per subject. Work your way up, or get two in a row right to test in.
 
-8 Bugs fixed to date (7/29/26)
+## How blocking works
 
----
+1. Pick apps, categories or websites to block.
+2. Open one and you'll see the block screen. Tap **Solve a problem**, then the notification.
+3. Solve it, then choose whether to unlock.
+4. When the time's up, iOS locks everything again, even if Algeblock isn't open.
 
-## How it works
+Algeblock never learns which apps you picked. iOS only gives it anonymous tokens. See [PRIVACY.md](PRIVACY.md).
 
-1. First launch walks you straight into granting Screen Time permission and picking the apps/categories to block, no digging through Settings required
-2. (Or later: Algeblock → Settings → Manage Blocked Apps)
-3. When you open a blocked app, a shield appears: "Solve to Unlock"
-4. Tap "Open Algeblock →" → a notification fires → tap it → Algeblock opens with a problem ready
-5. Solve the problem → shields lift → you have earned time to use the app freely
-6. Timer runs out → apps re-lock automatically, which is enforced by Apple's FamilyControls/DeviceActivity APIs, not an honor system like earlier descriptions stated.
+## For developers
 
----
+Open `Algeblock.xcodeproj` in Xcode 26 or later. The deployment target is iOS 26. Family Controls needs Apple's approval for distribution.
+
+Problems come from templates in `Algeblock/Problems`. `ProblemBank.bin` holds the list of seeds that were checked, 10,000 for each subject and level. If you edit a template, run the tools in `Tools/ProblemBank` to rebuild and re-check it.
 
 ## Contact
 
-Levimonte18@gmail.com
+Found a wrong answer or a bug? Email Levimonte18@gmail.com or open an issue here.

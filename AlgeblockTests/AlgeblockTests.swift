@@ -6,11 +6,9 @@
 //  a block can be removed — the places where a silent mistake either hands out
 //  unlimited screen time or makes the app stop enforcing anything.
 //
-//  Note: ScreenTimeManager itself isn't unit-testable as written (it touches
-//  AuthorizationCenter and DeviceActivityCenter in init, which need a real device
-//  and a granted FamilyControls entitlement). The gating arithmetic is verified
-//  here via TimeGateMath, a pure mirror of the same rules; the manager's
-//  DeviceActivity plumbing needs on-device testing.
+//  ScreenTimeManager itself needs a real device and a granted FamilyControls
+//  entitlement, so its decisions live in LockRules and ScreenDiet, which are
+//  tested here. Its DeviceActivity plumbing still needs checking on a phone.
 //
 
 import Testing
@@ -22,7 +20,7 @@ import Foundation
 /// ⚠️ `.serialized` is required, not stylistic. Swift Testing runs tests in
 /// parallel by default, and every test here mutates the same UserDefaults keys —
 /// running them concurrently would flake unpredictably.
-@Suite(.serialized)
+@Suite(.serialized) @MainActor
 struct RewardSettingsTests {
 
     /// Each test gets its own UserDefaults-backed instance; clear the keys first
@@ -30,7 +28,7 @@ struct RewardSettingsTests {
     private func freshSettings() -> RewardSettings {
         let d = UserDefaults.standard
         for key in ["mg_rewardTable", "mg_rewardPasswordHash",
-                    "mg_rewardPasswordSalt", "mg_rewardPartnerHint"] {
+                    "mg_rewardPasswordSalt", "mg_rewardPartnerHint", "mg_rewardRaises"] {
             d.removeObject(forKey: key)
         }
         return RewardSettings()
@@ -56,46 +54,59 @@ struct RewardSettingsTests {
         let s = freshSettings()
         s.setSeconds(-500, for: .physics, level: .basic)
         #expect(s.seconds(for: .physics, level: .basic) == 0)
-
         s.setSeconds(999_999, for: .physics, level: .expert)
-        #expect(s.seconds(for: .physics, level: .expert) == RewardSettings.maxSeconds)
+        #expect(s.target(for: .physics, level: .expert) == RewardSettings.maxSeconds)
     }
 
-    @Test func skewedTableIsIndependentPerSubjectAndLevel() {
-        let s = freshSettings()
-        s.setSeconds(0,    for: .algebra,   level: .basic)
-        s.setSeconds(1200, for: .integrals, level: .expert)
-
-        #expect(s.seconds(for: .algebra,   level: .basic)  == 0)
-        #expect(s.seconds(for: .integrals, level: .expert) == 1200)
-        // Untouched pairs keep their defaults.
-        #expect(s.seconds(for: .algebra,   level: .expert) == RewardSettings.defaultSeconds(.algebra, .expert))
+    /// "Basic is worth an hour" used to be one stepper away.
+    @Test func raisingARewardWaitsADayAndLoweringDoesNot() {
+        _ = freshSettings()
+        var now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let s = RewardSettings(now: { now })
+        let usual = s.seconds(for: .algebra, level: .basic)
+        s.setSeconds(3600, for: .algebra, level: .basic)
+        #expect(s.seconds(for: .algebra, level: .basic) == usual)
+        now += 86_399; s.refresh()
+        #expect(s.seconds(for: .algebra, level: .basic) == usual)
+        now += 2; s.refresh()
+        #expect(s.seconds(for: .algebra, level: .basic) == 3600)
+        s.setSeconds(30, for: .algebra, level: .basic)
+        #expect(s.seconds(for: .algebra, level: .basic) == 30)
+        #expect(RewardSettings(now: { now }).seconds(for: .algebra, level: .basic) == 30)
     }
 
-    @Test func resetClearsCustomizations() {
+    @Test func outgrownLevelsStopPaying() {
+        #expect(RewardSettings.share(level: .expert, highest: .expert) == 1)
+        #expect(RewardSettings.share(level: .advanced, highest: .expert) == 0.5)
+        #expect(RewardSettings.share(level: .basic, highest: .expert) == 0)
+        #expect(RewardSettings.share(level: .basic, highest: .basic) == 1)
+    }
+
+    /// Going back to the defaults can be a raise too, so it waits like one.
+    @Test func resettingToDefaultsCannotBeUsedToSkipTheWait() {
         let s = freshSettings()
         s.setSeconds(0, for: .algebra, level: .basic)
         #expect(s.hasAnyCustomization)
         s.resetToDefaults()
-        #expect(!s.hasAnyCustomization)
-        #expect(s.seconds(for: .algebra, level: .basic) == RewardSettings.defaultSeconds(.algebra, .basic))
+        #expect(s.seconds(for: .algebra, level: .basic) == 0)
+        #expect(s.target(for: .algebra, level: .basic) == RewardSettings.defaultSeconds(.algebra, .basic))
     }
 
     // MARK: Password lock
 
     @Test func lockMakesTableReadOnly() {
         let s = freshSettings()
-        s.setSeconds(600, for: .integrals, level: .basic)
+        s.setSeconds(120, for: .integrals, level: .basic)
         #expect(s.setPassword("hunter2"))
         #expect(s.isLocked)
         #expect(!s.canEdit)
 
         // Writes must be refused while locked, not silently applied.
         s.setSeconds(60, for: .integrals, level: .basic)
-        #expect(s.seconds(for: .integrals, level: .basic) == 600)
+        #expect(s.seconds(for: .integrals, level: .basic) == 120)
 
         s.resetToDefaults()
-        #expect(s.seconds(for: .integrals, level: .basic) == 600)
+        #expect(s.seconds(for: .integrals, level: .basic) == 120)
     }
 
     @Test func correctPasswordUnlocksForSessionOnly() {
@@ -157,60 +168,32 @@ struct RewardSettingsTests {
 // MARK: - Streak multipliers
 
 /// Serialized for the same reason as RewardSettingsTests — shared UserDefaults.
-@Suite(.serialized)
+@Suite(.serialized) @MainActor
 struct StreakManagerTests {
 
     private func freshStreaks() -> StreakManager {
-        for key in ["mg_streak_consecutiveFirstTry", "mg_streak_doubleOrNothingActive"] {
+        for key in ["mg_streak_consecutiveFirstTry"] {
             UserDefaults.standard.removeObject(forKey: key)
         }
         return StreakManager()
     }
 
-    @Test func multiplierTiers() {
+    @Test func onlyCleanFirstTriesExtendAStreak() {
         let s = freshStreaks()
-        let tiers: [(streak: Int, expected: Double)] = [
-            (0, 1.0), (3, 1.0), (4, 1.5), (6, 1.5),
-            (7, 2.0), (10, 2.0), (11, 2.5), (50, 2.5)
-        ]
-        for tier in tiers {
-            s.consecutiveFirstTry = tier.streak
-            #expect(s.streakMultiplier == tier.expected,
-                    "streak \(tier.streak) should be ×\(tier.expected)")
-        }
-    }
-
-    @Test func secondTryEarnsBaseRateOnly() {
-        let s = freshStreaks()
-        s.consecutiveFirstTry = 12          // would be ×2.5 on a first-try solve
-        #expect(s.timeEarned(base: 200, firstTry: false) == 200)
-    }
-
-    @Test func doubleOrNothingDoublesFirstTryAward() {
-        let s = freshStreaks()
-        s.consecutiveFirstTry = 0
-        s.doubleOrNothingActive = true
-        #expect(s.timeEarned(base: 100, firstTry: true) == 200)
-    }
-
-    @Test func zeroBaseStaysZeroThroughEveryMultiplier() {
-        let s = freshStreaks()
-        s.consecutiveFirstTry   = 20
-        s.doubleOrNothingActive = true
-        // A difficulty marked worthless must stay worthless no matter the streak.
-        #expect(s.timeEarned(base: 0, firstTry: true) == 0)
+        s.record(cleanFirstTry: true); s.record(cleanFirstTry: true)
+        #expect(s.consecutiveFirstTry == 2)
+        s.record(cleanFirstTry: false)
+        #expect(s.consecutiveFirstTry == 0)
     }
 
     @Test func statePersistsAcrossInstances() {
         let s = freshStreaks()
-        s.consecutiveFirstTry   = 7
-        s.doubleOrNothingActive = true
+        s.consecutiveFirstTry = 7
 
         // The shield flow relaunches the app constantly, so a fresh instance must
         // see the same streak — this is what the in-memory-only version broke.
         let reloaded = StreakManager()
         #expect(reloaded.consecutiveFirstTry == 7)
-        #expect(reloaded.doubleOrNothingActive)
     }
 
     @Test func resetClearsPersistedState() {
@@ -227,7 +210,7 @@ struct StreakManagerTests {
 /// it, in the same subject* — not on that subject's total solve count. Under the
 /// old rule ~30 Basic integrals unlocked Expert, so you could reach the top
 /// without ever finishing a hard problem.
-@Suite(.serialized)
+@Suite(.serialized) @MainActor
 struct UserProgressUnlockTests {
 
     private func freshProgress() -> UserProgress {
@@ -237,7 +220,8 @@ struct UserProgressUnlockTests {
                     "mg_totalFirstTryCorrect", "mg_totalTimeEarned",
                     "mg_solvedPerSubject", "mg_firstTryPerSubject",
                     "mg_solvedPerSubjectLevel", "mg_perLevelGatingMigrated",
-                    "mg_unlockedPerSubject"] {
+                    "mg_unlockedPerSubject", "mg_totalAttempted",
+                    "mg_attemptedPerSubject", "mg_attemptSeedMigrated"] {
             d.removeObject(forKey: key)
         }
         return UserProgress()
@@ -245,6 +229,57 @@ struct UserProgressUnlockTests {
 
     private func solve(_ p: UserProgress, _ n: Int, _ level: MathLevel, _ subject: MathSubject) {
         for _ in 0..<n { p.recordSolve(level: level, subject: subject, firstTry: true) }
+    }
+
+    // MARK: First-try rate
+
+    /// The bug: the rate divided by `totalSolved`, which only counts problems
+    /// the user got *right*. A failed problem touched nothing at all, so the
+    /// Progress tab read "100% First-Try Rate" no matter how many were missed.
+    @Test func failedAttemptsDragTheFirstTryRateDown() {
+        let p = freshProgress()
+        p.recordSolve(level: .basic, subject: .integrals, firstTry: true)
+        #expect(p.firstTryAccuracy == 1.0)
+
+        p.recordFailedAttempt(subject: .integrals)
+        #expect(p.firstTryAccuracy == 0.5)          // 1 of 2 attempts
+
+        for _ in 0..<2 { p.recordFailedAttempt(subject: .integrals) }
+        #expect(p.firstTryAccuracy == 0.25)         // 1 of 4
+        #expect(p.accuracy(for: .integrals) == 0.25)
+    }
+
+    @Test func aFailedAttemptIsNotASolve() {
+        let p = freshProgress()
+        p.recordFailedAttempt(subject: .algebra)
+
+        // It counts as an attempt, and nothing else.
+        #expect(p.totalAttempted == 1)
+        #expect(p.totalSolved == 0)
+        #expect(p.xp == 0)
+        #expect(p.currentStreak == 0)
+        // Crucially it must not buy progress toward the next difficulty.
+        #expect(p.solved(.basic, for: .algebra) == 0)
+        #expect(!p.isUnlocked(.intermediate, for: .algebra))
+    }
+
+    @Test func theRateIsUnknownNotZeroBeforeAnyAttempt() {
+        let p = freshProgress()
+        #expect(p.firstTryAccuracy == nil)
+        #expect(p.accuracy(for: .physics) == nil)
+        // …and stays per-subject specific once one subject has history.
+        p.recordSolve(level: .basic, subject: .integrals, firstTry: true)
+        #expect(p.accuracy(for: .integrals) == 1.0)
+        #expect(p.accuracy(for: .physics) == nil)
+    }
+
+    @Test func secondTrySolvesCountAsAttemptsButNotFirstTries() {
+        let p = freshProgress()
+        p.recordSolve(level: .basic, subject: .satMath, firstTry: true)
+        p.recordSolve(level: .basic, subject: .satMath, firstTry: false)
+        #expect(p.totalAttempted == 2)
+        #expect(p.totalSolved == 2)
+        #expect(p.firstTryAccuracy == 0.5)
     }
 
     @Test func onlyBasicIsOpenOnAFreshInstall() {
@@ -333,103 +368,862 @@ struct UserProgressUnlockTests {
     }
 }
 
-// MARK: - Time / schedule arithmetic
+// MARK: - Locking
 
-/// Pure mirror of the arithmetic inside ScreenTimeManager, which can't itself be
-/// instantiated off-device. Keep these rules in sync with the manager.
-enum TimeGateMath {
+/// "I open Algeblock and everything else locks." Each test is one of the ways
+/// that used to happen.
+@MainActor
+struct LockRulesTests {
+    private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
-    /// DeviceActivity refuses intervals shorter than 15 minutes.
-    static let minimumInterval: TimeInterval = 15 * 60
-
-    /// Seconds actually granted once the session cap is applied.
-    static func granted(requested: Int, currentRemaining: Int, cap: Int) -> Int {
-        let newTotal = min(currentRemaining + requested, cap)
-        return max(0, newTotal - currentRemaining)
+    private func wall(_ left: TimeInterval) -> UnlockSession {
+        UnlockSession(mode: .wallClock, deadline: now.addingTimeInterval(left), armedAt: now)
+    }
+    private func active(budget: Int, armedAgo: TimeInterval) -> UnlockSession {
+        UnlockSession(mode: .activeUse, deadline: now.addingTimeInterval(6 * 3600 - armedAgo),
+                      budgetSeconds: budget, armedAt: now.addingTimeInterval(-armedAgo))
     }
 
-    /// Usage thresholds are minute-granular; sub-minute values never fire.
-    static func thresholdMinutes(forBudgetSeconds seconds: Int) -> Int {
-        max(1, Int(ceil(Double(seconds) / 60.0)))
+    @Test func openingTheAppWithTimeLeftNeverLocks() {
+        #expect(!LockRules.shouldLock(session: wall(300), usageLimitReached: false, now: now))
+        #expect(!LockRules.shouldLock(session: active(budget: 600, armedAgo: 60), usageLimitReached: false, now: now))
     }
 
-    /// Active-use re-arm arithmetic, mirroring grantActiveUseTime.
-    ///
-    /// Restarting a DeviceActivity monitor zeroes its usage counter, so the new
-    /// threshold has to be "usage remaining from now". `elapsed` is wall-clock
-    /// since the last arm — an upper bound on how much was actually consumed —
-    /// which makes this under-grant rather than over-grant.
-    static func rearmedThreshold(previousThreshold: Int,
-                                 elapsed: Int,
-                                 requested: Int,
-                                 cap: Int) -> (threshold: Int, granted: Int) {
-        let remaining = max(0, previousThreshold - elapsed)
-        let threshold = min(remaining + requested, cap)
-        return (threshold, max(0, threshold - remaining))
-    }
-}
-
-struct TimeGateMathTests {
-
-    @Test func capTrimsGrantAndCanYieldZero() {
-        // 15 min cap, 14 min already banked, solve worth 5 min → only 1 min lands.
-        #expect(TimeGateMath.granted(requested: 300, currentRemaining: 840, cap: 900) == 60)
-        // Already at the cap → nothing, which the success screen must not
-        // misreport as the requested amount.
-        #expect(TimeGateMath.granted(requested: 300, currentRemaining: 900, cap: 900) == 0)
-        // Room to spare → full award.
-        #expect(TimeGateMath.granted(requested: 300, currentRemaining: 0, cap: 900) == 300)
+    @Test func aStaleUsageFlagCannotEndAWallClockSession() {
+        #expect(!LockRules.shouldLock(session: wall(300), usageLimitReached: true, now: now))
     }
 
-    @Test func subMinuteBudgetsRoundUpToOneMinute() {
-        // The 30 s reward floor used to produce a threshold that never fired.
-        #expect(TimeGateMath.thresholdMinutes(forBudgetSeconds: 30) == 1)
-        #expect(TimeGateMath.thresholdMinutes(forBudgetSeconds: 59) == 1)
-        #expect(TimeGateMath.thresholdMinutes(forBudgetSeconds: 60) == 1)
-        #expect(TimeGateMath.thresholdMinutes(forBudgetSeconds: 61) == 2)
-        #expect(TimeGateMath.thresholdMinutes(forBudgetSeconds: 900) == 15)
+    @Test func locksWhenTimeIsUpOrNothingIsRunning() {
+        #expect(LockRules.shouldLock(session: nil, usageLimitReached: false, now: now))
+        #expect(LockRules.shouldLock(session: wall(0), usageLimitReached: false, now: now))
+        #expect(LockRules.shouldLock(session: wall(-5), usageLimitReached: false, now: now))
+        #expect(LockRules.shouldLock(session: active(budget: 60, armedAgo: 90), usageLimitReached: true, now: now))
+        #expect(LockRules.shouldLock(session: active(budget: 60, armedAgo: 6 * 3600), usageLimitReached: false, now: now))
     }
 
-    @Test func rearmingDoesNotHandBackConsumedBudget() {
-        // 15 min armed, 14 min gone, solve worth 5 min. The old code re-armed at
-        // min(15 + 5, 15) = 15 from a zeroed counter — a full fresh 15 minutes
-        // for a 5-minute solve, repeatable indefinitely.
-        let r = TimeGateMath.rearmedThreshold(previousThreshold: 900, elapsed: 840,
-                                              requested: 300, cap: 900)
-        #expect(r.threshold == 360)   // 1 min left + 5 earned
-        #expect(r.granted == 300)
+    @Test func anImpossiblyEarlyUsageReportIsNotBelieved() {
+        #expect(!LockRules.usageLimitIsBelievable(budgetSeconds: 600, armedAt: now, now: now.addingTimeInterval(5)))
+        #expect(LockRules.usageLimitIsBelievable(budgetSeconds: 600, armedAt: now, now: now.addingTimeInterval(600)))
+        // Short budgets round up to a minute; a real report must still count.
+        #expect(LockRules.usageLimitIsBelievable(budgetSeconds: 30, armedAt: now, now: now.addingTimeInterval(20)))
     }
 
-    @Test func rearmingAfterFullConsumptionStartsFromZero() {
-        let r = TimeGateMath.rearmedThreshold(previousThreshold: 900, elapsed: 5000,
-                                              requested: 300, cap: 900)
-        #expect(r.threshold == 300)
-        #expect(r.granted == 300)
+    /// Force-quitting used to refill the clock to the full amount.
+    @Test func reopeningDoesNotRefillTheClock() {
+        #expect(LockRules.budgetLeft(active(budget: 600, armedAgo: 0), now: now) == 600)
+        #expect(LockRules.budgetLeft(active(budget: 600, armedAgo: 400), now: now) == 200)
+        #expect(LockRules.budgetLeft(active(budget: 600, armedAgo: 4000), now: now) == 0)
     }
 
-    @Test func rearmingStillRespectsTheSessionCap() {
-        let r = TimeGateMath.rearmedThreshold(previousThreshold: 900, elapsed: 0,
-                                              requested: 300, cap: 900)
-        #expect(r.threshold == 900)
-        #expect(r.granted == 0)       // at cap → success screen must say "no time added"
-    }
-
-    @Test func relockWindowClearsTheFifteenMinuteFloor() {
-        // The original bug: window duration == earned time, so a 30 s reward
-        // produced a 30 s window and no callback ever arrived.
-        let earned: TimeInterval = 30
-        #expect(earned < TimeGateMath.minimumInterval)
-
-        // The fix: the window *starts* at expiry and runs for a fixed length, so
-        // its duration is independent of how little time was earned.
-        let windowLength = ScreenTimeManagerConstants.relockWindowSeconds
-        #expect(windowLength >= TimeGateMath.minimumInterval)
+    @Test func lateNightIncludesMidnightToTwo() {
+        #expect(TimeOfDay.at(hour: 0) == .lateNight)
+        #expect(TimeOfDay.at(hour: 1) == .lateNight)
+        #expect(TimeOfDay.at(hour: 23) == .lateNight)
+        #expect(TimeOfDay.at(hour: 3) == .overnight)
+        #expect(TimeOfDay.at(hour: 12) == .afternoon)
     }
 }
 
-/// Mirrors the window length used by ScreenTimeManager.startWallClockMonitoring.
-/// Kept here (rather than reading the manager's private static) so the test suite
-/// doesn't need to instantiate the manager.
-enum ScreenTimeManagerConstants {
-    static let relockWindowSeconds: TimeInterval = 20 * 60
+// MARK: - Testing into a level
+
+@Suite(.serialized) @MainActor
+struct TestInTests {
+    @Test func twoCleanSolvesInARowOpenTheNextLevel() {
+        let p = UserProgress(); p.resetAll()
+        #expect(p.nextToTest(for: .physics) == .intermediate)
+        #expect(!p.recordTest(.intermediate, subject: .physics, clean: true, on: "d1"))
+        #expect(!p.isUnlocked(.intermediate, for: .physics))
+        #expect(p.recordTest(.intermediate, subject: .physics, clean: true, on: "d1"))
+        #expect(p.isUnlocked(.intermediate, for: .physics))
+        #expect(!p.isUnlocked(.intermediate, for: .algebra))
+        #expect(p.nextToTest(for: .physics) == .advanced)
+        #expect(p.highestEver(for: .physics) == .intermediate)
+        #expect(UserProgress().isUnlocked(.intermediate, for: .physics))     // survives a relaunch
+        p.resetAll()
+        #expect(!UserProgress().isUnlocked(.intermediate, for: .physics))
+        #expect(UserProgress().highestEver(for: .physics) == .intermediate)      // so resetting isn't a raise
+        UserDefaults.standard.removeObject(forKey: "mg_highestEver")
+    }
+
+    @Test func aMissStartsOverAndWaitsForTomorrow() {
+        let p = UserProgress(); p.resetAll()
+        p.recordTest(.intermediate, subject: .physics, clean: true, on: "d1")
+        p.recordTest(.intermediate, subject: .physics, clean: false, on: "d1")
+        #expect(!p.canTest(.physics, on: "d1") && p.canTest(.physics, on: "d2") && p.canTest(.algebra, on: "d1"))
+        #expect(!p.recordTest(.intermediate, subject: .physics, clean: true, on: "d2"))
+        p.resetAll()
+    }
+}
+
+// MARK: - Shields and modes
+
+@MainActor
+struct ShieldPlanTests {
+    typealias P = ShieldPlan<String, String, String>
+    private let blocked = P.Items(apps: ["insta", "tiktok"], categories: ["social", "fun"], webs: ["x.com"])
+    private let music = P.Items(apps: ["spotify"])
+
+    /// What iOS would do with an app, given the shields.
+    private func locked(_ app: String, in category: String?, _ p: P) -> Bool {
+        p.shields.apps.contains(app) || (category.map { p.shields.categories.contains($0) } ?? false) && !p.exceptApps.contains(app)
+    }
+
+    @Test func musicStaysOpenWhateverHappens() {
+        let openings: [P.Opening] = [.nothing, .everything(except: .init()), .only(.init()), .only(.init(apps: ["insta"]))]
+        for o in openings {
+            let p = P(blocked: blocked, alwaysOpen: music, opening: o)
+            #expect(!locked("spotify", in: "fun", p))
+        }
+    }
+
+    @Test func openingOneAppOpensOnlyThatApp() {
+        let p = P(blocked: blocked, alwaysOpen: music, opening: .only(.init(apps: ["insta"])))
+        #expect(!locked("insta", in: "social", p))
+        #expect(locked("tiktok", in: "social", p))
+        #expect(locked("snap", in: "social", p))        // blocked only through its category
+        #expect(p.shields.webs == ["x.com"])
+    }
+
+    @Test func sharedTimeLeavesAppsWithTheirOwnLimitLocked() {
+        let p = P(blocked: blocked, alwaysOpen: music, opening: .everything(except: .init(apps: ["insta"])))
+        #expect(locked("insta", in: "social", p))
+        #expect(!locked("tiktok", in: "social", p))
+        #expect(!locked("snap", in: "social", p))
+        #expect(p.shields.webs.isEmpty)
+    }
+
+    @Test func aCategoryWithItsOwnLimitStaysLockedExceptAppsOpenedByName() {
+        let p = P(blocked: blocked, alwaysOpen: music, opening: .everything(except: .init(categories: ["fun"])))
+        #expect(locked("game", in: "fun", p))
+        #expect(!locked("snap", in: "social", p))
+        #expect(!locked("tiktok", in: "fun", p))
+    }
+
+    @Test func lockedMeansEverything() {
+        let p = P(blocked: blocked, alwaysOpen: .init(), opening: .nothing)
+        #expect(p.shields == blocked && p.exceptApps.isEmpty)
+    }
+}
+
+@Suite(.serialized) @MainActor
+struct FocusModeTests {
+    private var utc: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }
+    private func make(_ clock: TestClock) -> FocusModes {
+        FocusModes(defaults: UserDefaults(suiteName: "test.\(UUID().uuidString)")!, calendar: { utc }, now: { clock.now })
+    }
+
+    @Test func aModeThatOpensAppsRunsOnceADayAndSoManyDaysAWeek() {
+        let c = TestClock(); let m = make(c)
+        var gym = m.modes[0]
+        gym.openIDs = ["log"]; gym.perWeek = 3
+        #expect(m.request(gym) == .applied)             // first day
+        for _ in 0..<3 {
+            #expect(m.blocker(gym) == nil)
+            m.recordStart(gym)
+            #expect(m.blocker(gym) == .alreadyDone)
+            c.now += 86_400
+        }
+        #expect(m.blocker(gym) == .weekFull)
+        c.now += 5 * 86_400
+        #expect(m.blocker(gym) == nil)
+    }
+
+    @Test func stoppingEarlyIsNotASecondGo() {
+        let m = make(TestClock())
+        var gym = m.modes[0]; gym.openIDs = ["log"]
+        m.request(gym); m.recordStart(gym)
+        m.recordEarlyEnd("gym", secondsLeft: 1800)
+        #expect(m.minutesThisWeek("gym") == gym.minutes - 30)
+        #expect(m.blocker(gym) == .alreadyDone)
+    }
+
+    @Test func modesTogetherCannotHoldAppsOpenAllDay() {
+        let c = TestClock(); let m = make(c)
+        var gym = m.modes[0]; gym.openIDs = ["a"]; gym.minutes = 60
+        var study = m.modes[1]; study.openIDs = ["b"]; study.minutes = 50
+        m.request(gym); m.request(study)
+        m.recordStart(gym)
+        #expect(m.blocker(study) == .dayFull)
+        study.openIDs = []
+        #expect(m.blocker(study) == nil)                // locking has no limit
+    }
+
+    @Test func addingAnAppToAModeWaits() {
+        let c = TestClock(); let m = make(c)
+        c.now += 86_400
+        var gym = m.modes[0]; gym.openIDs = ["insta"]
+        #expect(m.request(gym) == .waiting)
+        #expect(m.modes[0].openIDs.isEmpty)
+        c.now += 86_401; m.refresh()
+        #expect(m.modes[0].openIDs == ["insta"])
+        gym.openIDs = []
+        #expect(m.request(gym) == .applied)
+        let list = FocusModes.OpenList(data: Data(), ids: ["insta"])
+        #expect(m.requestAlwaysOpen(list) == .waiting)
+        #expect(m.alwaysOpen == nil)
+    }
+
+    @Test func modesThatOnlyLockCanRunAnyTime() {
+        let m = make(TestClock())
+        let study = m.modes[1]
+        m.recordStart(study); m.recordStart(study)
+        #expect(m.blocker(study) == nil)
+        #expect(m.minutesThisWeek("study") == study.minutes * 2)
+    }
+}
+
+// MARK: - Clock
+
+@MainActor
+struct TrustedClockTests {
+    private let t0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    private func fresh() -> TrustedClock { TrustedClock(device: t0, uptime: 1000, zoneID: "America/New_York") }
+    private let ny = "America/New_York"
+
+    @Test func ordinaryTimePassesNormally() {
+        var c = fresh()
+        #expect(c.read(device: t0 + 3600, uptime: 4600, deviceZone: ny) == t0 + 3600)
+        #expect(c.read(device: t0 + 7230, uptime: 8200, deviceZone: ny) == t0 + 7230)   // small correction
+    }
+
+    @Test func settingTheDateToTomorrowDoesNotMakeItTomorrow() {
+        var c = fresh()
+        #expect(c.read(device: t0 + 86_400 + 60, uptime: 1060, deviceZone: ny) == t0 + 60)
+        // …nor does setting it back again cost anything.
+        #expect(c.read(device: t0 + 120, uptime: 1120, deviceZone: ny) == t0 + 120)
+    }
+
+    @Test func windingTheClockBackDoesNotStretchTime() {
+        var c = fresh()
+        #expect(c.read(device: t0 - 3600 + 600, uptime: 1600, deviceZone: ny) == t0 + 600)
+    }
+
+    @Test func aRealCorrectionIsAcceptedAfterADay() {
+        var c = fresh()
+        let off: TimeInterval = 5 * 86_400
+        _ = c.read(device: t0 + off, uptime: 1000, deviceZone: ny)
+        #expect(c.read(device: t0 + off + 86_401, uptime: 87_401, deviceZone: ny) == t0 + off + 86_401)
+    }
+
+    @Test func afterARestartTimeNeverRunsBackward() {
+        var c = fresh()
+        #expect(c.read(device: t0 - 500, uptime: 5, deviceZone: ny) == t0)
+        #expect(c.read(device: t0 + 500, uptime: 2, deviceZone: ny) == t0 + 500)
+    }
+
+    @Test func changingTimeZonesTakesADayToCount() {
+        var c = fresh()
+        _ = c.read(device: t0, uptime: 1000, deviceZone: "Asia/Tokyo")
+        #expect(c.zoneID == ny)
+        _ = c.read(device: t0 + 86_401, uptime: 87_401, deviceZone: "Asia/Tokyo")
+        #expect(c.zoneID == "Asia/Tokyo")
+    }
+}
+
+// MARK: - Screen diet
+
+@MainActor
+final class TestClock { var now = Date(timeIntervalSinceReferenceDate: 800_000_000) }
+
+@Suite(.serialized) @MainActor
+struct ScreenDietTests {
+    private var utc: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }
+
+    private func make(_ clock: TestClock, name: String = UUID().uuidString) -> (ScreenDiet, UserDefaults) {
+        let d = UserDefaults(suiteName: "test.\(name)")!
+        return (ScreenDiet(defaults: d, calendar: { utc }, now: { clock.now }), d)
+    }
+    private let day: TimeInterval = 86_400
+
+    @Test func theAllowanceShrinksEveryWeekDownToTheFloor() {
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let p = DietPlan(startMinutes: 60, weeklyCut: 10, floorMinutes: 20, startDay: start)
+        func at(_ days: Double) -> Int { p.allowance(on: start.addingTimeInterval(days * 86_400), calendar: utc) / 60 }
+        #expect(at(0) == 60); #expect(at(6) == 60)
+        #expect(at(7) == 54); #expect(at(14) == 49)
+        #expect(at(365) == 20)
+        var last = Int.max
+        for w in 0..<60 { let a = at(Double(w * 7)); #expect(a <= last); last = a }
+    }
+
+    @Test func aFloorAboveTheStartNeverRaisesTheAllowance() {
+        let p = DietPlan(startMinutes: 15, weeklyCut: 10, floorMinutes: 40, startDay: Date())
+        #expect(p.allowance(on: Date()) == 15 * 60)
+    }
+
+    @Test func laterSolvesAreWorthLess() {
+        #expect(DietPlan.solveWorth(0) == 1)
+        #expect(DietPlan.solveWorth(1) < 1)
+        #expect(DietPlan.solveWorth(50) == 0.25)
+    }
+
+    @Test func noAmountOfSolvingBeatsTheDailyAllowance() {
+        let c = TestClock(); let (s, _) = make(c)
+        var total = 0
+        for _ in 0..<200 {
+            s.earn(3600)
+            let take = s.claimable
+            s.recordUnlock(take, reason: .planned); total += take
+        }
+        #expect(total <= s.allowanceToday)
+        #expect(s.remainingToday == s.allowanceToday - total)
+        #expect(s.earn(3600) == 0 || s.claimable > 0)
+    }
+
+    @Test func solvingUnlocksNothingUntilItIsClaimed() {
+        let c = TestClock(); let (s, _) = make(c)
+        #expect(s.earn(300) == 300)
+        #expect(s.today.unlocked == 0)
+        #expect(s.claimable == 300)
+        s.keepLocked()
+        #expect(s.claimable == 300)     // saying "not now" must never cost anything
+        #expect(s.today.kept == 1)
+        #expect(s.remainingToday == s.allowanceToday)
+    }
+
+    @Test func unclaimedTimeSurvivesARelaunchButNotTheNight() {
+        let c = TestClock(); let (s, d) = make(c)
+        s.earn(300)
+        #expect(ScreenDiet(defaults: d, calendar: { utc }, now: { c.now }).claimable == 300)
+        c.now += day
+        #expect(ScreenDiet(defaults: d, calendar: { utc }, now: { c.now }).claimable == 0)
+    }
+
+    @Test func stricterIsInstantAndLooserWaitsADay() {
+        let c = TestClock(); let (s, _) = make(c)
+        var strict = s.plan; strict.startMinutes = 30
+        #expect(s.request(strict) == .applied)
+        #expect(s.plan.startMinutes == 30)
+
+        var loose = s.plan; loose.startMinutes = 120
+        #expect(s.request(loose) == .waiting)
+        #expect(s.plan.startMinutes == 30)
+        c.now += day / 2
+        #expect(s.request(loose) == .waiting)     // asking again doesn't restart it
+        c.now += day / 2 + 1
+        s.refresh()
+        #expect(s.plan.startMinutes == 120)
+    }
+
+    @Test func everyWayOfLooseningIsCaught() {
+        let p = DietPlan(startMinutes: 60, weeklyCut: 10, floorMinutes: 20, startDay: Date(), bedtime: .init(startHour: 22, endHour: 6))
+        func change(_ f: (inout DietPlan) -> Void) -> DietPlan { var q = p; f(&q); return q }
+        #expect(p.isLoosened(by: change { $0.startMinutes = 61 }))
+        #expect(p.isLoosened(by: change { $0.weeklyCut = 5 }))
+        #expect(p.isLoosened(by: change { $0.floorMinutes = 25 }))
+        #expect(p.isLoosened(by: change { $0.startDay += 86_400 }))
+        #expect(p.isLoosened(by: change { $0.bedtime = nil }))
+        #expect(p.isLoosened(by: change { $0.bedtime = .init(startHour: 23, endHour: 6) }))
+        #expect(!p.isLoosened(by: change { $0.bedtime = .init(startHour: 21, endHour: 7) }))
+        // Stricter in one way and looser in another still counts as looser.
+        #expect(p.isLoosened(by: change { $0.startMinutes = 30; $0.floorMinutes = 30 }))
+    }
+
+    @Test func raisingTheSessionCapWaitsToo() {
+        let c = TestClock(); let (s, _) = make(c)
+        #expect(s.requestCap(30) == .waiting)
+        #expect(s.capMinutes == 15)
+        #expect(s.requestCap(5) == .applied)
+        #expect(s.capMinutes == 5)
+        #expect(s.pendingCap == nil)
+    }
+
+    @Test func bedtimeUnlocksNothingAndCutsOffTimeThatWouldRunPastIt() {
+        let c = TestClock(); let (s, _) = make(c)
+        let hour = utc.component(.hour, from: c.now)
+        var p = s.plan; p.bedtime = .init(startHour: hour, endHour: (hour + 8) % 24)
+        s.request(p)
+        #expect(s.isBedtime)
+        #expect(s.earn(600) == 0)
+
+        c.now = utc.date(bySettingHour: hour, minute: 0, second: 0, of: c.now)!.addingTimeInterval(day - 120)
+        #expect(!s.isBedtime)
+        #expect(s.hardStop!.timeIntervalSince(c.now) <= 120)
+    }
+
+    @Test func theGoalIsReachedExactlyWhenPromised() {
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        for s in stride(from: 10, through: 240, by: 5) { for g in stride(from: 5, through: s, by: 5) { for cut in [5, 10, 15, 30] {
+            let p = DietPlan(startMinutes: s, weeklyCut: cut, floorMinutes: g, startDay: start)
+            let w = p.weeksToGoal!
+            func at(_ w: Int) -> Int { p.allowance(on: start + Double(w) * 7 * 86_400, calendar: utc) / 60 }
+            #expect(at(w) == g)
+            if w > 0 { #expect(at(w - 1) > g) }
+        } } }
+        #expect(DietPlan(startMinutes: 60, weeklyCut: 0, floorMinutes: 25, startDay: start).weeksToGoal == nil)
+    }
+
+    private func useUp(_ s: ScreenDiet) {
+        for _ in 0..<200 where s.remainingToday > 0 { s.earn(3600); s.recordUnlock(s.claimable, reason: .planned) }
+    }
+
+    @Test func overtimeIsHarshAndCapped() {
+        let c = TestClock(); let (s, _) = make(c)
+        #expect(!s.isOvertime)
+        useUp(s)
+        #expect(s.isOvertime)
+        #expect(s.earn(540) == 0)                    // not a clean first try at the top level
+        #expect(s.earn(540, clean: true) == 135)     // a quarter
+        var over = 0
+        for _ in 0..<100 { let t = s.claimable; s.recordUnlock(t, reason: .planned); over += t; s.earn(540, clean: true) }
+        #expect(over == 600)
+        #expect(s.claimable == 0 && !s.isOvertime)
+        #expect(s.today.unlocked == s.allowanceToday + 600)
+    }
+
+    @Test func overtimeCostsTomorrowNothing() {
+        let c = TestClock(); let (s, _) = make(c)
+        let usual = s.allowanceToday
+        useUp(s)
+        s.earn(540, clean: true); s.recordUnlock(s.claimable, reason: .planned)
+        c.now += day
+        #expect(s.allowanceToday == usual && s.remainingToday == usual)
+    }
+
+    @Test func endingOvertimeEarlyReturnsOvertimeNotRegularTime() {
+        let c = TestClock(); let (s, _) = make(c)
+        useUp(s)
+        s.earn(540, clean: true); s.recordUnlock(s.claimable, reason: .planned)
+        s.refund(100, app: nil)
+        #expect(s.today.overtime == 35)
+        #expect(s.remainingToday == 0)
+    }
+
+    // Separate limits
+
+    @Test func eachAppSpendsOnlyItsOwnMinutes() {
+        let c = TestClock(); let (s, _) = make(c)
+        #expect(s.setLimit("insta", minutes: 10, goal: 5) == .applied)      // first day
+        #expect(s.allowanceToday == 3600)
+        s.aim(at: "insta")
+        #expect(s.allowanceToday == 600)
+        useUp(s)
+        #expect(s.used(by: "insta") == 600 && s.remaining(for: "insta") == 0)
+        #expect(s.isOvertime)
+        s.aim(at: nil)
+        #expect(s.remainingToday == 3600 && !s.isOvertime)
+        s.earn(300)
+        s.aim(at: "insta")
+        #expect(s.claimable == 0)            // earned for something else
+        #expect(s.totalAllowance == 4200)
+    }
+
+    @Test func overtimeIsTenMinutesADayHoweverManyAppsThereAre() {
+        let c = TestClock(); let (s, _) = make(c)
+        for a in ["a", "b", "c"] { s.setLimit(a, minutes: 10, goal: 10) }
+        for a in ["a", "b", "c"] {
+            s.aim(at: a); useUp(s)
+            for _ in 0..<50 { s.earn(540, clean: true); s.recordUnlock(s.claimable, reason: .planned) }
+        }
+        #expect(s.today.overtime == 600)
+        #expect(s.today.unlocked == 1800 + 600)
+    }
+
+    @Test func anAppShrinksTowardItsOwnGoal() {
+        let c = TestClock(); let (s, _) = make(c)
+        s.setLimit("a", minutes: 30, goal: 10)
+        c.now += day * 7
+        #expect(s.allowance(for: "a") == 27 * 60)
+        c.now += day * 365
+        #expect(s.allowance(for: "a") == 10 * 60)
+    }
+
+    @Test func looserAppLimitsWaitADayAfterTheFirst() {
+        let c = TestClock(); let (s, d) = make(c)
+        s.setLimit("a", minutes: 30, goal: 10)
+        c.now += day
+        #expect(s.setLimit("a", minutes: 20, goal: 10) == .applied)
+        #expect(s.setLimit("a", minutes: 40, goal: 10) == .waiting)
+        #expect(s.setLimit("b", minutes: 5, goal: 5) == .waiting)       // more minutes in total
+        #expect(s.setLimit("c", minutes: 5, goal: 5, isNew: true) == .applied)
+        #expect(s.removeLimit("c") == .waiting)
+        #expect(s.allowance(for: "a") == 20 * 60)
+        c.now += day + 1
+        let again = ScreenDiet(defaults: d, calendar: { utc }, now: { c.now })
+        #expect(again.allowance(for: "a") == 40 * 60)
+        #expect(again.appLimits["b"]?.minutes == 5 && again.appLimits["c"] == nil)
+        again.keepLimits(for: ["a"])
+        #expect(Set(again.appLimits.keys) == ["a"])
+    }
+
+    @Test func refundsGoBackWhereTheyCameFrom() {
+        let c = TestClock(); let (s, _) = make(c)
+        s.setLimit("a", minutes: 10, goal: 10)
+        s.aim(at: "a"); s.earn(300); s.recordUnlock(300, reason: .planned)
+        s.aim(at: nil); s.earn(300); s.recordUnlock(300, reason: .planned)
+        s.refund(200, app: "a")
+        #expect(s.used(by: "a") == 100 && s.used(by: nil) == 300)
+        s.refund(9999, app: nil)
+        #expect(s.used(by: "a") == 100 && s.used(by: nil) == 0)
+        #expect(s.today.unlocked == 100)
+    }
+
+    @Test func lockingEarlyKeepsWhatYouEarned() {
+        let c = TestClock(); let (s, _) = make(c)
+        s.earn(300); s.recordUnlock(300, reason: .planned)
+        #expect(s.claimable == 0)
+        s.refund(200, app: nil)
+        #expect(s.claimable == 200)
+        s.recordUnlock(120, reason: .message, quick: true)
+        s.refund(60, app: nil, earned: false)
+        #expect(s.claimable == 200)                     // a quick reply can't be banked
+    }
+
+    @Test func smallEditsDoNotPutOffTheNextCut() {
+        let c = TestClock(); let (s, _) = make(c)
+        c.now += day * 6
+        var p = s.planFromToday; p.bedtime = .init(startHour: 23, endHour: 6)
+        #expect(s.request(p) == .applied)
+        #expect(s.allowance(for: nil) == 3600)
+        c.now += day
+        #expect(s.allowance(for: nil) == 54 * 60)
+    }
+
+    @Test func movingMinutesOutOfTheSharedLimitIsInstantAndAddsNothing() {
+        let c = TestClock(); let (s, _) = make(c)
+        c.now += day
+        let total = s.totalAllowance
+        #expect(s.setLimit("a", minutes: 15, goal: 5, fromShared: true) == .applied)
+        #expect(s.totalAllowance == total)
+        #expect(s.allowance(for: nil) == 45 * 60)
+        #expect(s.setLimit("b", minutes: 50, goal: 5, fromShared: true) == .waiting)     // doesn't fit
+    }
+
+    @Test func quickRepliesAreFewAndCountTowardTheLimit() {
+        let c = TestClock(); let (s, _) = make(c)
+        for left in stride(from: 3, to: 0, by: -1) {
+            #expect(s.quickRepliesLeft == left)
+            s.recordUnlock(ScreenDiet.quickSeconds, reason: .message, quick: true)
+        }
+        #expect(s.quickRepliesLeft == 0)
+        #expect(s.usedToday == 360)
+    }
+
+    @Test func editingLaterStartsFromTodaysNumber() {
+        let c = TestClock(); let (s, _) = make(c)
+        c.now += day * 35
+        let now = s.allowance(for: nil) / 60
+        #expect(s.planFromToday.startMinutes == now && now < 60)
+        var p = s.planFromToday; p.startMinutes = now - 5
+        #expect(s.request(p) == .applied)
+        #expect(s.allowance(for: nil) / 60 == now - 5)
+        p.startMinutes = now
+        #expect(s.request(p) == .waiting)
+    }
+
+    @Test func overtimeCanBeSwitchedOffAtOnceButNotBackOn() {
+        let c = TestClock(); let (s, _) = make(c)
+        var p = s.plan; p.overtime = false
+        #expect(s.request(p) == .applied)
+        useUp(s)
+        #expect(!s.isOvertime && s.earn(540, clean: true) == 0)
+        p.overtime = true
+        #expect(s.request(p) == .waiting)
+    }
+
+    @Test func cuttingTheLimitCannotTurnWaitingTimeIntoOvertime() {
+        let c = TestClock(); let (s, _) = make(c)
+        for _ in 0..<4 { s.earn(900); s.recordUnlock(s.claimable, reason: .planned) }
+        s.earn(600)
+        var p = s.plan; p.startMinutes = 20
+        s.request(p)
+        #expect(s.claimable == 0)
+        #expect(s.today.overtime == 0)
+    }
+
+    @Test func endingEarlyGivesTheTimeBackToToday() {
+        let c = TestClock(); let (s, _) = make(c)
+        s.earn(600); s.recordUnlock(600, reason: .habit)
+        s.refund(400, app: nil)
+        #expect(s.today.unlocked == 200)
+        #expect(s.today.habit == 1)
+    }
+}
+
+// MARK: - Math notation rendering
+
+/// Covers the two visible defects in the Learn tab: clipped Unicode subscripts,
+/// and raw `^` markup printed on screen because the author couldn't spell the
+/// bound in Unicode (there is no superscript π, or "ln(3)").
+///
+/// `MathText` renders every run in the same font family and offsets it by
+/// baseline, so nothing depends on a glyph existing. These tests assert the
+/// parse, which is what decides that.
+@MainActor
+struct MathNotationTests {
+
+    private func render(_ s: String) -> String {
+        MathNotation.parse(s).map { run -> String in
+            switch run {
+            case .plain(let t): return t
+            case .sup(let t):   return "^{\(t)}"
+            case .sub(let t):   return "_{\(t)}"
+            }
+        }.joined()
+    }
+
+    @Test func unicodeScriptsBecomeOffsetRuns() {
+        #expect(render("x²") == "x^{2}")
+        #expect(render("xⁿ⁺¹") == "x^{n+1}")
+        #expect(render("[x²]₀²") == "[x^{2}]_{0}^{2}")
+    }
+
+    @Test func caretMarkupIsParsedNotPrinted() {
+        // This is the literal string the Learn tab used to show verbatim.
+        #expect(render("∫₀^π sin(x) dx") == "∫_{0}^{π} sin(x) dx")
+        #expect(render("∫₀^(π/2) cos(x) dx") == "∫_{0}^{π/2} cos(x) dx")
+        #expect(render("e^(2x)/2") == "e^{2x}/2")
+        #expect(render("2^x = 32") == "2^{x} = 32")
+    }
+
+    @Test func bracesAndBareFunctionArgumentsBothWork() {
+        #expect(render("∫_{−1}^1 x² dx") == "∫_{−1}^{1} x^{2} dx")
+        #expect(render("[eˣ]₀^ln(3)") == "[e^{x}]_{0}^{ln(3)}")
+        #expect(render("a^{m+n}") == "a^{m+n}")
+    }
+
+    @Test func nestedParenthesesInAnExponentStayIntact() {
+        #expect(render("e^(2(x+1))") == "e^{2(x+1)}")
+    }
+
+    @Test func aLimitRunningIntoTheIntegrandGetsSeparated() {
+        // "∫₀^πsin(x)dx" — no space in the source. A thin space is inserted so
+        // the bound doesn't read as part of the function name.
+        let out = render("∫₀^πsin(x)dx")
+        #expect(out.hasPrefix("∫_{0}^{π}"))
+        #expect(out.contains("sin(x)dx"))
+        #expect(out.contains("\u{2009}"))
+    }
+
+    /// The other half of the same fix: a script must NOT be split off from
+    /// what follows it when the two belong together. An over-eager spacing rule
+    /// turned "sin³θ" into "sin³ θ" and "6x²y" into "6x² y".
+    @Test func ordinaryTightSetNotationIsNotSpacedApart() {
+        #expect(render("sin³θ") == "sin^{3}θ")
+        #expect(render("6x²y") == "6x^{2}y")
+        #expect(render("eˣ(x−1)") == "e^{x}(x−1)")
+    }
+
+    /// A parenthesis only belongs to the exponent when the exponent is a
+    /// function name or a radical.
+    @Test func parenthesesAreOnlyAbsorbedByFunctionsAndRadicals() {
+        #expect(render("x^2(y+1)") == "x^{2}(y+1)")
+        #expect(render("(e^ln2)²") == "(e^{ln2})^{2}")
+        #expect(render("e^√(ln2)") == "e^{√(ln2)}")
+    }
+
+    @Test func subscriptWordsStayWhole() {
+        #expect(render("τ_net = Iα") == "τ_{net} = Iα")
+        #expect(render("U_C = ½CV²") == "U_{C} = ½CV^{2}")
+    }
+
+    @Test func radicalIndicesAndRootArgumentsSurvive() {
+        #expect(render("x^√3") == "x^{√3}")
+        #expect(render("e^√(ln2)") == "e^{√(ln2)}")
+        // A radical index sitting in front of √ stays a raised index, not a
+        // multiplier: ³√7 must not become "3 √7".
+        #expect(render("³√7") == "^{3}√7")
+    }
+
+    @Test func plainProseIsLeftAlone() {
+        let prose = "A train leaves at 3 p.m. travelling 60 mph. How far in 2 hours?"
+        #expect(render(prose) == prose)
+    }
+
+    @Test func aLoneMarkerCharacterIsRenderedLiterally() {
+        // Nothing usable after the caret — it must not be swallowed.
+        #expect(render("3 ^ ") == "3 ^ ")
+        #expect(render("value_") == "value_")
+    }
+
+    @Test func aRaisedDigitAfterAnIndexIsNotPartOfIt() {
+        #expect(render("∫₀^∞ x dx") == "∫_{0}^{∞} x dx")
+        #expect(render("f_xy²") == "f_{xy}^{2}")
+        #expect(render("v_y²/(2g)") == "v_{y}^{2}/(2g)")
+    }
+}
+
+// MARK: - The problem bank
+
+@MainActor
+struct ProblemBankTests {
+    private var bank: ProblemBank { .shared }
+
+    @Test func everyLevelHasExactlyTenThousandProblems() {
+        #expect(ProblemBank.pools.count == MathSubject.allCases.count * MathLevel.allCases.count)
+        for pool in ProblemBank.pools {
+            #expect(pool.templates.reduce(0) { $0 + bank.count($1) } == 10_000,
+                    "\(pool.subject.rawValue) \(pool.level.displayName)")
+        }
+    }
+
+    /// Builds all 200,000. If a template is edited without re-freezing the bank,
+    /// this is what catches it.
+    @Test func everyProblemBuildsAndNoneIsADuplicate() {
+        for pool in ProblemBank.pools {
+            var seen = Set<String>()
+            for t in pool.templates {
+                #expect(Set(bank.seeds[t.id] ?? []).count == bank.count(t))
+                for seed in bank.seeds[t.id] ?? [] {
+                    guard let p = ProblemBank.build(t, seed: Int(seed), subject: pool.subject, level: pool.level) else {
+                        Issue.record("\(t.id) seed \(seed) no longer builds"); continue
+                    }
+                    if !seen.insert("\(p.displayPrimary)|\(p.lowerBound)|\(p.upperBound)").inserted {
+                        Issue.record("duplicate: \(p.displayPrimary)")
+                    }
+                    if case .choice(let o, let i) = p.answerType, !o.indices.contains(i) || Set(o).count != o.count {
+                        Issue.record("bad options: \(p.displayPrimary)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// No calculator: whole numbers or simple fractions only.
+    @Test func answersCanBeWorkedOutByHand() {
+        for pool in ProblemBank.pools {
+            for t in pool.templates {
+                for seed in (bank.seeds[t.id] ?? []).prefix(60) {
+                    guard let p = ProblemBank.build(t, seed: Int(seed), subject: pool.subject, level: pool.level),
+                          let a = p.answerType.numeric else { continue }
+                    if abs(a.n) > 2500 || a.d > 60 { Issue.record("\(t.id): \(a.s)") }
+                    if !p.isCorrect(a.s) { Issue.record("\(t.id): can't grade its own answer \(a.s)") }
+                }
+            }
+        }
+    }
+
+    @Test func mathRendersWithoutLeftoverMarkup() {
+        for pool in ProblemBank.pools {
+            for t in pool.templates {
+                for seed in (bank.seeds[t.id] ?? []).prefix(40) {
+                    guard let p = ProblemBank.build(t, seed: Int(seed), subject: pool.subject, level: pool.level) else { continue }
+                    for text in [p.displayPrimary, p.explanation, p.hint, p.idea, p.why, p.lowerBound, p.upperBound] {
+                        for run in MathNotation.parse(text) {
+                            if case .plain(let body) = run, body.contains("^") || body.contains("_") {
+                                Issue.record("\(t.id): \(text)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func everyLearnTopicHasProblems() {
+        for topic in LearningTopic.all {
+            let n = ProblemBank.pool(topic.subject, topic.level).templates
+                .filter { $0.topic == topic.technique }.reduce(0) { $0 + bank.count($1) }
+            #expect(n >= 100, "\(topic.subject.rawValue) \(topic.technique): \(n)")
+        }
+    }
+
+    @Test func gradingAcceptsAnyEqualAnswer() {
+        func p(_ a: AnswerType) -> MathProblem {
+            MathProblem(displayPrimary: "", lowerBound: "", upperBound: "", answerType: a, level: .basic,
+                        category: .algebra, technique: "", explanation: "", hint: "")
+        }
+        let q = p(.fraction(-3, 4))
+        #expect(p(.fraction(640, 3)).grade("213.33") == .rounded)
+        #expect(p(.fraction(640, 3)).grade("213.3") == .rounded)
+        #expect(p(.fraction(640, 3)).grade("213.4") == .wrong)
+        #expect(p(.fraction(640, 3)).grade("213") == .wrong)
+        #expect(p(.integer(12)).grade("12.0") == .right)
+        for ok in ["−3/4", "-3/4", "-6/8", "-0.75", "-.75", "−0.750"] { #expect(q.isCorrect(ok), "\(ok)") }
+        for no in ["3/4", "-3", "-4/3", "", "−", "-3/", "3/0", "1.2.3", "/4"] { #expect(!q.isCorrect(no), "\(no)") }
+        #expect(p(.integer(12)).isCorrect("12"))
+        #expect(p(.integer(12)).isCorrect("24/2"))
+        #expect(!p(.integer(12)).isCorrect("1"))
+        #expect(!p(.integer(12)).isCorrect("99999999999999999999"))
+    }
+}
+
+// MARK: - Serving
+
+@Suite(.serialized) @MainActor
+struct MathEngineTests {
+    private func engine(_ name: String = UUID().uuidString) -> (MathEngine, UserDefaults) {
+        let d = UserDefaults(suiteName: "engine.\(name)")!
+        return (MathEngine(bank: .shared, defaults: d), d)
+    }
+
+    /// The headline promise, checked to exhaustion for a whole level.
+    @Test func tenThousandInARowWithoutARepeat() {
+        var s = ProblemScheduler(state: SchedulerState(salt: 42), bank: .shared)
+        var seen = Set<String>(), n = 0
+        while let (p, _) = s.draw(subject: .physics, level: .expert) {
+            if !seen.insert(p.displayPrimary).inserted { Issue.record("repeat: \(p.displayPrimary)") }
+            s.record(p.templateID, outcome: n % 3 == 0 ? .missed : .firstTry, subject: .physics, level: .expert)
+            n += 1
+        }
+        #expect(n == 10_000)
+    }
+
+    @Test func seenProblemsStaySeenAcrossLaunches() {
+        let (a, d) = engine()
+        var seen = Set<String>()
+        for _ in 0..<50 { let (p, _) = a.current(subject: .algebra, level: .basic); seen.insert(p.displayPrimary); a.close(p) }
+        a.resetMastery()    // Reset All Progress must not bring them back either
+        let b = MathEngine(bank: .shared, defaults: d)
+        for _ in 0..<200 { let (p, _) = b.current(subject: .algebra, level: .basic); #expect(!seen.contains(p.displayPrimary)); b.close(p) }
+    }
+
+    /// Back, then start again, used to deal a new problem: free re-rolls.
+    @Test func leavingAProblemDoesNotReplaceIt() {
+        let (a, d) = engine()
+        var (p, o) = a.current(subject: .integrals, level: .expert)
+        o.nudgeUsed = true; o.wrongTries = 1; a.update(o)
+        #expect(a.current(subject: .integrals, level: .expert).problem.displayPrimary == p.displayPrimary)
+        let b = MathEngine(bank: .shared, defaults: d)     // even after a force-quit
+        let again = b.current(subject: .integrals, level: .expert)
+        #expect(again.problem.displayPrimary == p.displayPrimary)
+        #expect(again.open.nudgeUsed && again.open.wrongTries == 1)
+        b.close(p)
+        p = b.current(subject: .integrals, level: .expert).problem
+        #expect(p.displayPrimary != again.problem.displayPrimary)
+    }
+
+    @Test func kindsAreMixedNotRepeatedBackToBack() {
+        var s = ProblemScheduler(state: SchedulerState(salt: 7), bank: .shared)
+        var kinds: [String] = []
+        for _ in 0..<60 {
+            let (p, _) = s.draw(subject: .physics, level: .expert)!
+            kinds.append(p.templateID)
+            s.record(p.templateID, outcome: .firstTry, subject: .physics, level: .expert)
+        }
+        for i in 1..<kinds.count { #expect(kinds[i] != kinds[i - 1]) }
+        #expect(Set(kinds.prefix(30)).count >= 20)
+    }
+
+    @Test func missedKindsComeBackSoonWithNewNumbers() {
+        var s = ProblemScheduler(state: SchedulerState(salt: 3), bank: .shared)
+        let (p, _) = s.draw(subject: .physics, level: .advanced)!
+        s.record(p.templateID, outcome: .missed, subject: .physics, level: .advanced)
+        var found: Int?
+        for i in 1...30 where found == nil {
+            let (q, _) = s.draw(subject: .physics, level: .advanced)!
+            if q.templateID == p.templateID { found = i; #expect(q.displayPrimary != p.displayPrimary) }
+            s.record(q.templateID, outcome: .firstTry, subject: .physics, level: .advanced)
+        }
+        #expect(found != nil)
+    }
+
+    @Test func practiceShownWithAnswersIsNeverServedForTime() {
+        let (a, _) = engine()
+        let shown = Set(a.practice(topic: "Rotational Dynamics", subject: .physics, level: .expert, count: 6).map(\.displayPrimary))
+        #expect(shown.count == 6)
+        for _ in 0..<300 { let (p, _) = a.current(subject: .physics, level: .expert); #expect(!shown.contains(p.displayPrimary)); a.close(p) }
+    }
+
+    @Test func theWhyQuestionHasOneRightAnswer() {
+        let (a, _) = engine()
+        for pool in ProblemBank.pools {
+            for t in pool.templates {
+                guard let seed = ProblemBank.shared.seeds[t.id]?.first,
+                      let p = ProblemBank.build(t, seed: Int(seed), subject: pool.subject, level: pool.level) else { continue }
+                let c = a.ideaChoices(for: p)
+                #expect(c.count == 4 && Set(c).count == 4 && c.contains(p.idea), "\(t.id)")
+            }
+        }
+    }
 }

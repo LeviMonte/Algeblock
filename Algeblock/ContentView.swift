@@ -10,318 +10,204 @@ import FamilyControls
 import UIKit   // UIApplication.openSettingsURLString
 
 struct ContentView: View {
-    @EnvironmentObject var screenTime: ScreenTimeManager
-    @EnvironmentObject var progress: UserProgress
-
     var body: some View {
         TabView {
-            UnlockView()
-                .tabItem {
-                    Label("Unlock", systemImage: "lock.open.fill")
-                }
-
-            LearningView()
-                .tabItem {
-                    Label("Learn", systemImage: "book.fill")
-                }
-
-            ProgressTabView()
-                .tabItem {
-                    Label("Progress", systemImage: "chart.bar.fill")
-                }
-
-            SettingsView()
-                .tabItem {
-                    Label("Settings", systemImage: "gearshape.fill")
-                }
+            Tab("Solve", systemImage: "pencil.line") { UnlockView() }
+            Tab("Learn", systemImage: "book") { LearningView() }
+            Tab("Progress", systemImage: "chart.bar") { ProgressTabView() }
+            Tab("Settings", systemImage: "gearshape") { SettingsView() }
         }
-        .tint(.indigo)
+        .tint(Ink.mark)
     }
 }
 
-// MARK: - Settings View
+// MARK: - Settings
 
 struct SettingsView: View {
     @EnvironmentObject var screenTime: ScreenTimeManager
     @EnvironmentObject var progress:   UserProgress
-
-    @AppStorage("mg_timeCap")          private var timeCap:          Int  = 15
-    @AppStorage("mg_showTimeOfDay")    private var showTimeOfDay:    Bool = true
-    @AppStorage("mg_showQuestionType") private var showQuestionType: Bool = true
-
     @EnvironmentObject var streaks:    StreakManager
     @EnvironmentObject var rewards:    RewardSettings
+    @EnvironmentObject var diet:       ScreenDiet
+    @EnvironmentObject var modes:      FocusModes
 
-    @AppStorage("mg_accountabilitySetupDone") private var accountabilityDone: Bool = false
-    @AppStorage("mg_accountabilityPartner")   private var partnerName:        String = ""
+    @AppStorage("mg_showQuestionType")        private var showQuestionType = false
+    @AppStorage("mg_accountabilitySetupDone") private var accountabilityDone = false
+    @AppStorage("mg_accountabilityPartner")   private var partnerName = ""
 
-    @State private var showAppPicker       = false
-    @State private var showResetConfirm    = false
-    @State private var showReport          = false
-    @State private var showAccountability  = false
-    @State private var showRewards         = false
+    private enum Sheet: String, Identifiable { case apps, report, partner, rewards, limit, modes, open, privacy; var id: String { rawValue } }
+    @State private var sheet: Sheet?
+    @State private var showResetConfirm = false
 
     private let capOptions = [5, 10, 15, 20, 30]
 
-    /// Read straight from the bundle so the About row can never drift out of
-    /// sync with MARKETING_VERSION the way a hardcoded string did.
+    /// Read from the bundle so it can't drift from MARKETING_VERSION.
     private static var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
-    }
-
-    private var rewardStatusText: String {
-        switch (rewards.hasAnyCustomization, rewards.isLocked) {
-        case (true,  true):  return "Customized · locked"
-        case (true,  false): return "Customized"
-        case (false, true):  return "Defaults · locked"
-        case (false, false): return "Using defaults"
-        }
-    }
-
-    private var accountabilityStatusText: String {
-        guard accountabilityDone else { return "Not set up" }
-        let trimmed = partnerName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Passcode held by a partner" : "Passcode held by \(trimmed)"
     }
 
     var body: some View {
         NavigationStack {
             List {
-                // ── Active unlock status ──────────────────
-                if screenTime.isUnlocked {
-                    Section("Currently Unlocked") {
-                        HStack {
-                            Image(systemName: "timer").foregroundStyle(.green)
-                            Text("\(screenTime.formattedTimeRemaining) remaining")
-                                .fontWeight(.medium)
-                            Spacer()
-                            Button("End Early") { screenTime.revokeTimeNow() }
-                                .foregroundStyle(.red).font(.subheadline)
-                        }
+              Group {
+                Section {
+                    row("Limits and goals", "\(diet.totalAllowance / 60) min today", .limit)
+                    Picker("Most time at once", selection: Binding(get: { diet.capMinutes }, set: { diet.requestCap($0) })) {
+                        // Keep the current value selectable even if it isn't a preset.
+                        ForEach(Array(Set(capOptions + [diet.capMinutes])).sorted(), id: \.self) { Text("\($0) min").tag($0) }
                     }
+                    if let cap = diet.pendingCap, let at = diet.pendingCapAt {
+                        waiting("Goes up to \(cap) min", at)
+                    }
+                    row("What each level earns", rewardStatus, .rewards)
+                } header: { Text("Time") } footer: {
+                    Text("Lowering a limit happens right away. Raising one takes a day.")
                 }
 
-                // ── Time Cap ──────────────────────────────
                 Section {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Max time earned per session")
-                            .font(.subheadline.weight(.semibold))
-                        HStack(spacing: 8) {
-                            ForEach(capOptions, id: \.self) { cap in
-                                Button {
-                                    timeCap = cap
-                                } label: {
-                                    Text("\(cap)m")
-                                        .font(.subheadline.weight(.medium))
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 8)
-                                        .background(
-                                            timeCap == cap ? Color.indigo : Color.gray.opacity(0.12),
-                                            in: Capsule()
-                                        )
-                                        .foregroundStyle(timeCap == cap ? .white : .primary)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                } header: {
-                    Text("Session Limit")
-                } footer: {
-                    Text("How much time can stack up from solving problems in one session. Won't cut time you've already earned.")
-                }
-
-                // ── Reward table ──────────────────────────
-                Section {
-                    Button {
-                        showRewards = true
-                    } label: {
-                        HStack {
-                            Image(systemName: rewards.isLocked ? "lock.fill" : "slider.horizontal.3")
-                                .foregroundStyle(rewards.isLocked ? .indigo : .indigo)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Time Rewards")
-                                Text(rewardStatusText)
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .foregroundStyle(.primary)
-                } header: {
-                    Text("Rewards")
-                } footer: {
-                    Text("Set how much time each difficulty is worth, per subject — then lock it with a password a friend keeps, so you can't make the easy problems generous again.")
-                }
-
-                // ── Display ───────────────────────────────
-                Section {
-                    Toggle(isOn: $showTimeOfDay) {
-                        Label("Show time-of-day label", systemImage: "clock")
-                    }
-                    .tint(.indigo)
-
-                    Toggle(isOn: $showQuestionType) {
-                        Label("Show question type", systemImage: "tag")
-                    }
-                    .tint(.indigo)
-                } header: {
-                    Text("Display")
-                } footer: {
-                    Text(showQuestionType
-                         ? "Each problem shows its technique — \"Trig Sub\", \"u-Substitution\", and so on."
-                         : "Technique labels are hidden, so you have to work out the approach yourself. Hints and worked solutions still name it.")
-                }
-
-                // ── Timer Behavior ─────────────────────────
-                Section {
-                    Toggle(isOn: $screenTime.activeUseOnlyMode) {
-                        Label("Only count down while using apps", systemImage: "hourglass")
-                    }
-                    .tint(.indigo)
-                } header: {
-                    Text("Timer Behavior")
-                } footer: {
+                    row("Blocked apps", blockedSummary, .apps)
+                    row("Always open", openSummary, .open)
+                    row("Gym, study and meals", "", .modes)
+                    Toggle("Only count time while a blocked app is open", isOn: $screenTime.activeUseOnlyMode)
+                    row("Accountability partner", partnerStatus, .partner)
+                } header: { Text("Blocking") } footer: {
                     Text(screenTime.activeUseOnlyMode
-                         ? "Earned time only depletes while you're actually in a blocked app. Leave it or lock your phone and the clock pauses."
-                         : "Earned time counts down continuously from the moment you solve a problem, whether or not you're using a blocked app.")
+                         ? "The clock pauses when you lock your phone or leave the app. If you block a whole category, always-open apps in it count too. Applies from your next unlock."
+                         : "Time runs from the moment you unlock. Applies from your next unlock.")
                 }
 
-                // ── App Blocking ──────────────────────────
-                Section("App Blocking") {
-                    Button {
-                        showAppPicker = true
-                    } label: {
-                        HStack {
-                            Image(systemName: "lock.app.dashed").foregroundStyle(.indigo)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Manage Blocked Apps")
-                                let apps = screenTime.activitySelection.applicationTokens.count
-                                let cats = screenTime.activitySelection.categoryTokens.count
-                                if apps > 0 || cats > 0 {
-                                    Text("\(apps > 0 ? "\(apps) app\(apps == 1 ? "" : "s")" : "")\(apps > 0 && cats > 0 ? ", " : "")\(cats > 0 ? "\(cats) categor\(cats == 1 ? "y" : "ies")" : "")")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                } else {
-                                    Text("No apps blocked yet")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .foregroundStyle(.primary)
-
-                    if !screenTime.isAuthorized {
-                        Label("Grant Screen Time permission to enable real blocking", systemImage: "info.circle")
-                            .font(.caption).foregroundStyle(.orange)
-                    }
-
-                    if screenTime.pendingChange != nil {
-                        Label("Unblock request pending", systemImage: "hourglass")
-                            .font(.caption).foregroundStyle(.orange)
+                if !screenTime.isAuthorized {
+                    Section {
+                        Text("Algeblock doesn't have Screen Time permission, so it can't block anything yet.")
+                            .foregroundStyle(Ink.red)
+                        Button("Grant permission") { Task { await screenTime.requestAuthorization() } }
                     }
                 }
 
-                // ── Accountability ────────────────────────
-                Section {
-                    Button {
-                        showAccountability = true
-                    } label: {
-                        HStack {
-                            Image(systemName: accountabilityDone ? "checkmark.shield.fill" : "person.2")
-                                .foregroundStyle(accountabilityDone ? .green : .indigo)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Accountability Partner")
-                                Text(accountabilityStatusText)
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .foregroundStyle(.primary)
-                } header: {
-                    Text("Accountability")
-                } footer: {
-                    Text("Optional. Algeblock can't stop you from revoking its own permission — but an iOS Screen Time passcode held by a friend can.")
-                }
-
-                // ── Notification dependency ───────────────
                 if !screenTime.notificationsEnabled {
                     Section {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label("Notifications Are Off", systemImage: "bell.slash.fill")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.orange)
-                            Text("The block screen can't open Algeblock directly — it sends a tappable notification instead. With notifications off you'll have to close the block screen and open Algeblock from your Home Screen manually.")
-                                .font(.caption).foregroundStyle(.secondary)
-                            Button("Enable in Settings") {
-                                if let url = URL(string: UIApplication.openSettingsURLString) {
-                                    UIApplication.shared.open(url)
-                                }
-                            }
-                            .font(.subheadline.weight(.semibold))
+                        Text("Notifications are off. The block screen can only bring you here through one, so without it you'll have to open Algeblock yourself.")
+                        Button("Turn on in Settings") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                         }
-                        .padding(.vertical, 4)
                     }
                 }
 
-                // ── Danger zone ───────────────────────────
-                Section("Data") {
-                    Button(role: .destructive) {
-                        showResetConfirm = true
-                    } label: {
-                        Label("Reset All Progress", systemImage: "trash")
-                    }
+                Section {
+                    Toggle("Show the technique on each problem", isOn: $showQuestionType)
+                } header: { Text("Problems") } footer: {
+                    Text("Leave this off to practice working out the method yourself. You'll always see it afterward.")
                 }
 
-                Section("Feedback") {
-                    Button {
-                        showReport = true
-                    } label: {
-                        Label("Report a Problem", systemImage: "exclamationmark.bubble")
-                    }
-                    .foregroundStyle(.primary)
-                }
-
-                Section("About") {
+                Section {
+                    row("Report a problem", "", .report)
+                    row("Privacy", "", .privacy)
                     LabeledContent("Version", value: Self.appVersion)
-                    LabeledContent("Blocking", value: screenTime.isAuthorized ? "FamilyControls ✓" : "Not authorized")
+                    Button("Reset all progress", role: .destructive) { showResetConfirm = true }
                 }
+              }
+              .listRowBackground(Ink.sheet)
             }
+            .onPaper()
             .navigationTitle("Settings")
-            .sheet(isPresented: $showAppPicker) {
-                AppPickerView()
-                    .environmentObject(screenTime)
-            }
-            .sheet(isPresented: $showReport) {
-                ReportProblemView()
-            }
-            .sheet(isPresented: $showAccountability) {
-                AccountabilityView()
-            }
-            .sheet(isPresented: $showRewards) {
-                RewardSettingsView().environmentObject(rewards)
-            }
-            .task { screenTime.refreshNotificationStatus() }
-            .confirmationDialog(
-                "Reset All Progress?",
-                isPresented: $showResetConfirm,
-                titleVisibility: .visible
-            ) {
-                Button("Reset Everything", role: .destructive) {
-                    progress.resetAll()
-                    // Streak state is persisted separately now, so it has to be
-                    // cleared explicitly or the two stores drift apart.
-                    streaks.resetAll()
+            .sheet(item: $sheet) { s in
+                switch s {
+                case .apps:    AppPickerView()
+                case .report:  ReportProblemView()
+                case .partner: AccountabilityView()
+                case .rewards: RewardSettingsView()
+                case .limit:   DietSettingsView()
+                case .modes:   ModesView()
+                case .open:    AlwaysOpenView()
+                case .privacy: PrivacyView()
                 }
-                Button("Cancel", role: .cancel) {}
+            }
+            .task { screenTime.refreshNotificationStatus(); diet.refresh() }
+            .confirmationDialog("Reset all progress?", isPresented: $showResetConfirm, titleVisibility: .visible) {
+                Button("Reset", role: .destructive) {
+                    progress.resetAll()
+                    streaks.resetAll()
+                    MathEngine.shared.resetMastery()
+                }
             } message: {
-                Text("This permanently erases all XP, solves, streaks, and unlocked levels. It cannot be undone.")
+                Text("Erases your stats, streak, unlocked levels and what you've mastered. Your limits, blocked apps and today's used time stay, and problems you've already seen won't come back.")
             }
         }
+    }
+
+    private func row(_ title: String, _ value: String, _ target: Sheet) -> some View {
+        Button { sheet = target } label: {
+            HStack {
+                Text(title).foregroundStyle(Ink.ink)
+                Spacer(minLength: 12)
+                Text(value).foregroundStyle(Ink.soft).multilineTextAlignment(.trailing)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Ink.soft)
+            }
+        }
+    }
+
+    private func waiting(_ text: String, _ at: Date) -> some View {
+        HStack {
+            Text("\(text) \(at.formatted(.relative(presentation: .named)))").foregroundStyle(Ink.soft)
+            Spacer()
+            Button("Cancel") { diet.cancelPending() }
+        }
+        .font(.subheadline)
+    }
+
+    private var rewardStatus: String { rewards.isLocked ? "Locked" : (rewards.hasAnyCustomization ? "Custom" : "Standard") }
+
+    private var partnerStatus: String {
+        guard accountabilityDone else { return "Not set up" }
+        let name = partnerName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? "Set up" : name
+    }
+
+    private var openSummary: String {
+        let n = modes.alwaysOpen?.ids.count ?? 0
+        return n == 0 ? "None" : "\(n) app\(n == 1 ? "" : "s")"
+    }
+    private var blockedSummary: String { screenTime.activitySelection.summary ?? "None yet" }
+}
+
+extension FamilyActivitySelection {
+    /// "3 apps, 1 category, 2 websites", or nil when empty. Websites used to be
+    /// left out, so blocking only sites read as "No apps blocked yet".
+    var summary: String? {
+        func part(_ n: Int, _ one: String, _ many: String) -> String? { n == 0 ? nil : "\(n) \(n == 1 ? one : many)" }
+        let parts = [part(applicationTokens.count, "app", "apps"),
+                     part(categoryTokens.count, "category", "categories"),
+                     part(webDomainTokens.count, "website", "websites")].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+}
+
+// MARK: - Privacy
+
+/// The whole policy, in the app, so it works offline and can't go missing.
+struct PrivacyView: View {
+    @Environment(\.dismiss) private var dismiss
+    private let parts = [
+        ("Nothing leaves your phone", "Algeblock doesn't collect, send or share any personal data. Your progress, limits, goals, modes, history and settings are stored on this device and never sent to a server. There are no ads, analytics or tracking."),
+        ("It doesn't know which apps you block", "Apple gives Algeblock anonymous tokens instead of app names. iOS draws the names and icons you see. If you only count time while a blocked app is open, iOS measures that and tells Algeblock only that the time ran out."),
+        ("Reporting a problem", "Your Mail app opens with a message you can read and change before you send it."),
+        ("Questions", "Email levimonte18@gmail.com."),
+    ]
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    ForEach(parts, id: \.0) { p in
+                        VStack(alignment: .leading, spacing: 6) { Heading(p.0); Text(p.1).foregroundStyle(Ink.soft) }
+                    }
+                }
+                .padding(20)
+            }
+            .onPaper()
+            .navigationTitle("Privacy")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+        }
+        .tint(Ink.mark)
     }
 }

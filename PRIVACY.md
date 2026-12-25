@@ -1,15 +1,25 @@
 # Algeblock Privacy Policy
 
-**Last updated: July 2026**
+**Last updated: December 2026**
 
-## Data Collection
+## Data collection
 
-Algeblock does not collect, transmit, or share any personal data. All information — including your progress, streaks, XP, solved problems, and settings — is stored exclusively on your device using Apple's standard UserDefaults and is never sent to any server.
+Algeblock doesn't collect, send or share any personal data. Your progress, limits, goals, modes, history and settings are stored only on your device and are never sent to a server.
 
-## Third-Party Services
+The app's privacy manifest (`PrivacyInfo.xcprivacy`) declares no tracking and no collected data. The one "required reason" API it uses is UserDefaults, to save your own settings and to share your blocked-app selection with Algeblock's own extensions through a private App Group.
 
-Algeblock does not use any third-party analytics, advertising, or tracking services.
+## Screen Time data
+
+Algeblock uses Apple's Family Controls, Managed Settings and Device Activity to block the apps you choose. Apple keeps the identity of those apps hidden from Algeblock. It receives anonymous tokens and never app names, and those tokens never leave your device.
+
+If you turn on "Only count time while a blocked app is open", iOS measures the use and tells Algeblock only that the time ran out.
+
+## Third parties
+
+Algeblock has no analytics, ads or tracking.
+
+If you use "Report a problem", your Mail app opens with a message you can read and edit before sending.
 
 ## Contact
 
-If you have questions, email: levimonte18@gmail.com or leave them on this github.
+Questions? Email levimonte18@gmail.com or open an issue on this GitHub page.

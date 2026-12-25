@@ -43,16 +43,16 @@ struct AccountabilityView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Label("Optional", systemImage: "person.2.fill")
                             .font(.caption.weight(.bold))
-                            .foregroundStyle(.indigo)
+                            .foregroundStyle(Ink.ink)
                             .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(Color.indigo.opacity(0.12), in: Capsule())
+                            .background(Ink.rule.opacity(0.6), in: .rect(cornerRadius: 3))
 
-                        Text("Algeblock can block apps, but it can't stop you from switching Algeblock off — only iOS can do that, and only with a Screen Time passcode you don't know.")
+                        Text("Algeblock can block apps, but it can't stop you from switching Algeblock off. Only iOS can do that, and only with a Screen Time passcode you don't know.")
                             .font(.subheadline)
 
                         Text("If you give that passcode to someone you trust, turning off your own blocks stops being a decision you can make alone.")
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Ink.soft)
                     }
                     .padding(.vertical, 4)
                 }
@@ -60,18 +60,18 @@ struct AccountabilityView: View {
                 // ── Steps ─────────────────────────────────────
                 Section("Setup") {
                     StepRow(number: 1, title: "Pick your partner") {
-                        Text("A friend, roommate, or family member who'll be reachable — and who won't just read it out the first time you ask.")
+                        Text("A friend, roommate, or family member who'll be reachable, and who won't just read it out the first time you ask.")
                     }
 
                     StepRow(number: 2, title: "Have them set the passcode") {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Settings → Screen Time → Lock Screen Time Settings")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.indigo)
+                                .foregroundStyle(Ink.ink)
                             Text("Hand them the phone and look away. They enter a 4-digit code and keep it.")
-                            Label("When iOS asks for a recovery Apple Account, use theirs — or skip it. Entering your own lets you reset the passcode yourself, which defeats the whole thing.", systemImage: "exclamationmark.triangle.fill")
+                            Label("When iOS asks for a recovery Apple Account, use theirs, or skip it. Entering your own lets you reset the passcode yourself, which defeats the whole thing.", systemImage: "exclamationmark.triangle.fill")
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(Ink.red)
                                 .padding(.top, 2)
                         }
                     }
@@ -80,7 +80,7 @@ struct AccountabilityView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Settings → Screen Time → Content & Privacy Restrictions → iTunes & App Store Purchases → Deleting Apps → Don't Allow")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.indigo)
+                                .foregroundStyle(Ink.ink)
                             Text("Otherwise deleting Algeblock removes every block instantly.")
                         }
                     }
@@ -89,7 +89,7 @@ struct AccountabilityView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Settings → Screen Time → Apps with Screen Time Access")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.indigo)
+                                .foregroundStyle(Ink.ink)
                             Text("It should now ask for the passcode. That's the screen that could otherwise revoke Algeblock's permission.")
                         }
                     }
@@ -115,7 +115,7 @@ struct AccountabilityView: View {
                     Toggle(isOn: $setupDone) {
                         Label("A partner holds my passcode", systemImage: "checkmark.shield")
                     }
-                    .tint(.indigo)
+                    .tint(Ink.mark)
 
                     if setupDone {
                         HStack {
@@ -140,6 +140,7 @@ struct AccountabilityView: View {
             }
             .navigationTitle("Accountability Partner")
             .navigationBarTitleDisplayMode(.inline)
+            .onPaper()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }.fontWeight(.semibold)
@@ -166,15 +167,15 @@ private struct StepRow<Content: View>: View {
         HStack(alignment: .top, spacing: 12) {
             Text("\(number)")
                 .font(.caption.weight(.bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Ink.onMark)
                 .frame(width: 22, height: 22)
-                .background(Color.indigo, in: Circle())
+                .background(Ink.mark, in: Circle())
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.subheadline.weight(.semibold))
                 content
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Ink.soft)
             }
         }
         .padding(.vertical, 4)
@@ -190,11 +191,11 @@ private struct LimitRow: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "minus.circle")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Ink.soft)
                 .frame(width: 18)
             Text(text)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Ink.soft)
         }
     }
 }

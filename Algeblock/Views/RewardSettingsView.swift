@@ -34,7 +34,7 @@ struct RewardSettingsView: View {
                         }
                     } header: {
                         HStack {
-                            Text("\(subject.icon)  \(subject.rawValue)")
+                            Text(subject.rawValue)
                             Spacer()
                             if rewards.canEdit {
                                 Button("Defaults") {
@@ -54,20 +54,21 @@ struct RewardSettingsView: View {
                         Button(role: .destructive) {
                             showResetConfirm = true
                         } label: {
-                            Label("Reset All Rewards", systemImage: "arrow.counterclockwise")
+                            Text("Reset all rewards")
                         }
                     }
                 }
 
-                Section("How It Works") {
-                    Text("These are the base rewards. Your streak multiplier (up to ×2.5) and the 50% hint penalty still apply on top, and your session cap still limits how much can stack up at once.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Text("Setting a difficulty to 0 makes it worth no time at all — useful for making sure the easy stuff doesn't count.")
-                        .font(.caption).foregroundStyle(.secondary)
+                Section("How it works") {
+                    Text("These are starting amounts. A nudge halves them, levels you've outgrown pay less, and your daily limit applies to all of it. Raising one takes a day.")
+                        .font(.caption).foregroundStyle(Ink.soft)
+                    Text("Setting a difficulty to 0 makes it worth no time at all, which is useful for making sure the easy stuff doesn't count.")
+                        .font(.caption).foregroundStyle(Ink.soft)
                 }
             }
-            .navigationTitle("Time Rewards")
+            .navigationTitle("What each level earns")
             .navigationBarTitleDisplayMode(.inline)
+            .onPaper()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }.fontWeight(.semibold)
@@ -111,7 +112,7 @@ struct RewardSettingsView: View {
                 if rewards.isUnlockedThisSession {
                     HStack {
                         Label("Unlocked for this session", systemImage: "lock.open.fill")
-                            .foregroundStyle(.green)
+                            .foregroundStyle(Ink.green)
                         Spacer()
                         Button("Re-lock") { rewards.relock() }
                             .font(.subheadline)
@@ -125,14 +126,14 @@ struct RewardSettingsView: View {
                 } else {
                     HStack {
                         Label("Locked by your partner", systemImage: "lock.fill")
-                            .foregroundStyle(.indigo)
+                            .foregroundStyle(Ink.ink)
                         Spacer()
                         Button("Unlock") { showUnlockPrompt = true }
                             .font(.subheadline.weight(.semibold))
                     }
                     if !rewards.partnerHint.isEmpty {
                         Text("Password held by \(rewards.partnerHint)")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(Ink.soft)
                     }
                     // Inline rather than a second .alert — stacking two alert
                     // modifiers on one view is unreliable in SwiftUI, and the
@@ -147,15 +148,15 @@ struct RewardSettingsView: View {
                 Button {
                     showLockSheet = true
                 } label: {
-                    Label("Lock These Settings", systemImage: "lock")
+                    Text("Lock these settings")
                         .fontWeight(.semibold)
                 }
             }
         } header: {
-            Text("Partner Lock")
+            Text("Partner lock")
         } footer: {
             Text(rewards.isLocked
-                 ? "There's no password reset. If nobody can produce it, these values stay as they are — that's the point."
+                 ? "There's no password reset. If nobody can produce it, these values stay as they are. That's the point."
                  : "Set a password and have a friend keep it. You'll be able to see these values but not change them. Reinstalling the app would clear it, so pair this with blocking app deletion in Accountability Partner.")
         }
     }
@@ -175,16 +176,19 @@ private struct RewardRow: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(level.emoji)  \(level.displayName)")
+                Text(level.displayName)
                     .font(.subheadline)
                 HStack(spacing: 4) {
                     Text(label)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(seconds == 0 ? .red : .secondary)
-                    if rewards.isCustomized(subject, level) {
+                        .foregroundStyle(seconds == 0 ? Ink.red : Ink.soft)
+                    if let raise = rewards.raises[RewardSettings.key(subject, level)] {
+                        Text("\(StreakManager.format(seconds: raise.seconds)) \(raise.at.formatted(.relative(presentation: .named)))")
+                            .font(.caption).foregroundStyle(Ink.soft)
+                    } else if rewards.isCustomized(subject, level) {
                         Text("· custom")
                             .font(.caption2)
-                            .foregroundStyle(.indigo)
+                            .foregroundStyle(Ink.ink)
                     }
                 }
             }
@@ -193,9 +197,9 @@ private struct RewardRow: View {
 
             if rewards.canEdit {
                 Stepper("") {
-                    rewards.setSeconds(seconds + step, for: subject, level: level)
+                    rewards.setSeconds(rewards.target(for: subject, level: level) + step, for: subject, level: level)
                 } onDecrement: {
-                    rewards.setSeconds(max(0, seconds - step), for: subject, level: level)
+                    rewards.setSeconds(max(0, rewards.target(for: subject, level: level) - step), for: subject, level: level)
                 }
                 .labelsHidden()
             }
@@ -236,7 +240,7 @@ private struct PasswordSetupView: View {
                 } header: {
                     Text(rewards.isLocked ? "New Password" : "Password")
                 } footer: {
-                    Text("At least 4 characters. Have your partner type it in and keep it — don't watch.")
+                    Text("At least 4 characters. Have your partner type it in and keep it. Don't watch.")
                 }
 
                 Section {
@@ -259,7 +263,7 @@ private struct PasswordSetupView: View {
                 if rewards.isLocked {
                     Section {
                         Button(role: .destructive) { remove() } label: {
-                            Text("Remove Lock")
+                            Text("Remove lock")
                         }
                         .disabled(current.isEmpty)
                     } footer: {

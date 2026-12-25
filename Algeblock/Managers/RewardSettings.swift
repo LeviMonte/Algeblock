@@ -42,6 +42,7 @@ final class RewardSettings: ObservableObject {
         static let passwordHash = "mg_rewardPasswordHash"
         static let passwordSalt = "mg_rewardPasswordSalt"
         static let partnerHint  = "mg_rewardPartnerHint"
+        static let raises       = "mg_rewardRaises"
     }
 
     /// Allowed range per (subject, level), in seconds. Zero is meaningful — it's
@@ -54,6 +55,11 @@ final class RewardSettings: ObservableObject {
     /// Keyed by "<subject.rawValue>|<level.rawValue>" because a dictionary with a
     /// tuple or nested-enum key isn't cleanly Codable into UserDefaults.
     @Published private(set) var table: [String: Int]
+
+    /// Increases waiting out their day.
+    struct Raise: Codable, Equatable { var seconds: Int; var at: Date }
+    @Published private(set) var raises: [String: Raise] = [:]
+    private let now: () -> Date
 
     /// True once a partner password is set. While locked, the editor is read-only.
     @Published private(set) var isLocked: Bool
@@ -70,11 +76,14 @@ final class RewardSettings: ObservableObject {
 
     // MARK: - Init
 
-    init() {
+    init(now: @escaping () -> Date = { AppClock.shared.now }) {
+        self.now = now
         let d = UserDefaults.standard
         table       = d.dictionary(forKey: Keys.table) as? [String: Int] ?? [:]
         partnerHint = d.string(forKey: Keys.partnerHint) ?? ""
         isLocked    = d.data(forKey: Keys.passwordHash) != nil
+        raises      = d.data(forKey: Keys.raises).flatMap { try? JSONDecoder().decode([String: Raise].self, from: $0) } ?? [:]
+        refresh()
     }
 
     // MARK: - Reward Lookup
@@ -106,32 +115,62 @@ final class RewardSettings: ObservableObject {
 
     // MARK: - Editing
 
-    /// Writes a new reward. Silently refuses while locked — callers should check
-    /// `canEdit` first and keep the controls disabled, but this is the backstop
-    /// so no UI path can write through the lock.
+    /// Lowers a reward now, or schedules a raise for tomorrow.
+    ///
+    /// ⚠️ Raises used to apply at once, so "Basic is worth an hour" was one
+    /// stepper away whenever the limits got inconvenient.
+    /// Refuses while locked, so no screen can write through the lock.
     func setSeconds(_ seconds: Int, for subject: MathSubject, level: MathLevel) {
         guard canEdit else { return }
-        let clamped = min(max(seconds, Self.minSeconds), Self.maxSeconds)
-        table[Self.key(subject, level)] = clamped
+        let key = Self.key(subject, level)
+        let wanted = min(max(seconds, Self.minSeconds), Self.maxSeconds)
+        if wanted > self.seconds(for: subject, level: level) {
+            if raises[key]?.seconds != wanted {
+                raises[key] = Raise(seconds: wanted, at: now().addingTimeInterval(ScreenDiet.loosenDelay))
+            }
+        } else {
+            raises[key] = nil
+            table[key] = wanted
+        }
+        persistTable()
+    }
+
+    /// What the editor should count from: the waiting raise, if there is one.
+    func target(for subject: MathSubject, level: MathLevel) -> Int {
+        raises[Self.key(subject, level)]?.seconds ?? seconds(for: subject, level: level)
+    }
+
+    /// Applies raises whose day is up.
+    func refresh() {
+        let due = raises.filter { $0.value.at <= now() }
+        guard !due.isEmpty else { return }
+        for (key, r) in due { table[key] = r.seconds; raises[key] = nil }
         persistTable()
     }
 
     func resetToDefaults() {
-        guard canEdit else { return }
-        table.removeAll()
-        persistTable()
+        for s in MathSubject.allCases { for l in MathLevel.allCases { resetToDefault(s, level: l) } }
     }
 
     func resetToDefault(_ subject: MathSubject, level: MathLevel) {
-        guard canEdit else { return }
-        table.removeValue(forKey: Self.key(subject, level))
-        persistTable()
+        setSeconds(Self.defaultSeconds(subject, level), for: subject, level: level)
+    }
+
+    /// Easy problems stop paying once you've outgrown them, so grinding Basic
+    /// isn't a way to buy time. One level down pays half; below that is practice.
+    static func share(level: MathLevel, highest: MathLevel) -> Double {
+        switch highest.rawValue - level.rawValue {
+        case ...0: return 1
+        case 1:    return 0.5
+        default:   return 0
+        }
     }
 
     var canEdit: Bool { !isLocked || isUnlockedThisSession }
 
     private func persistTable() {
         UserDefaults.standard.set(table, forKey: Keys.table)
+        UserDefaults.standard.set(try? JSONEncoder().encode(raises), forKey: Keys.raises)
     }
 
     // MARK: - Password

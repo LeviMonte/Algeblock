@@ -2,17 +2,15 @@
 //  DeviceActivityMonitorExtension.swift
 //  DeviceActivityMonitorExtension
 //
-//  Re-applies shields when earned screen time expires — even while Algeblock
-//  is suspended. This is the ONLY reliable way to re-lock: the in-app Timer
-//  in ScreenTimeManager stops running the moment the user leaves Algeblock.
+//  Re-locks apps when earned time runs out, even while Algeblock is suspended.
+//  This is the only reliable way: the app's own countdown stops running the
+//  moment you leave it.
 //
-//  Two triggers, matching ScreenTimeManager's two timer modes:
-//    • intervalDidEnd      → continuous mode: a fixed wall-clock window ended.
-//    • eventDidReachThreshold → active-use mode: cumulative usage of the
-//                               blocked apps/categories hit the earned budget.
-//
-//  iOS launches this extension for whichever mode ScreenTimeManager scheduled
-//  in grantTime(seconds:) (see startWallClockMonitoring / startActiveUseMonitoring).
+//  ⚠️ iOS calls into this extension more often than "time's up". Stopping a
+//  monitor, which happens every time a session is extended, can deliver
+//  intervalDidEnd. A usage limit is sometimes reported the instant it is set.
+//  Locking on every call is what made "I opened Algeblock and everything locked"
+//  happen. So nothing here locks until the saved session agrees it's over.
 //
 //  REQUIRES in Xcode (this extension target):
 //    Linked Frameworks: DeviceActivity, ManagedSettings, FamilyControls
@@ -27,125 +25,114 @@ import UserNotifications
 
 class DeviceActivityMonitorExtension: DeviceActivityMonitor {
 
-    // ⚠️ Must match ScreenTimeManager.appGroupID
+    // Must match ScreenTimeManager.
     private let appGroupID = "group.com.monte.integate"
     private let store = ManagedSettingsStore()
-
-    // Must match ScreenTimeManager's private Activity/EventName enums.
-    private let continuousActivity = DeviceActivityName("mg_earnedTime")
-    private let activeUseActivity  = DeviceActivityName("mg_earnedTime_active")
+    private let continuousActivity  = DeviceActivityName("mg_earnedTime")
+    private let activeUseActivity   = DeviceActivityName("mg_earnedTime_active")
     private let usageThresholdEvent = DeviceActivityEvent.Name("mg_usageThreshold")
 
-    /// Continuous mode's primary re-lock trigger.
-    ///
-    /// ScreenTimeManager.startWallClockMonitoring schedules a window that
-    /// *begins* at the moment earned time expires (see the comment there for
-    /// why: DeviceActivity enforces a 15-minute minimum interval, and rewards
-    /// can be as short as 30 seconds, so a window whose duration equals the
-    /// earned time never delivers a callback at all). So the start of the window
-    /// — not its end — is the expiry moment.
+    private var defaults: UserDefaults? { UserDefaults(suiteName: appGroupID) }
+
+    /// Mirror of the app's UnlockSession (see LockRules.swift). Extensions can't
+    /// see the app's types, so keep the two in step.
+    private struct Session: Codable {
+        enum Mode: String, Codable { case wallClock, activeUse }
+        var mode: Mode
+        var deadline: Date
+        var budgetSeconds: Int
+        var armedAt: Date
+        var only: [String]?
+        var stillLocked: [String]
+        var modeID: String?
+        var isQuick: Bool
+    }
+
+    private var session: Session? {
+        defaults?.data(forKey: "mg_session").flatMap { try? JSONDecoder().decode(Session.self, from: $0) }
+    }
+
+    /// The wall-clock window opens at the moment earned time runs out.
     override func intervalDidStart(for activity: DeviceActivityName) {
         super.intervalDidStart(for: activity)
-        guard activity == continuousActivity else { return }
-        guard earnedTimeHasActuallyExpired() else { return }
-        reapplyShields()
-        markContinuousExpired()
+        if activity == continuousActivity { lockIfDeadlinePassed() }
     }
 
-    /// Two jobs.
-    ///
-    /// For the continuous activity: belt-and-braces fallback — harmless if
-    /// intervalDidStart already re-locked, and covers any legacy schedule still
-    /// pending from a build that ended its window at the expiry moment.
-    ///
-    /// For the active-use activity: **this is a real expiry**, and it used to be
-    /// ignored outright (`guard activity == continuousActivity`). The active-use
-    /// window is finite, so a budget that was never fully spent inside it meant
-    /// the interval quietly ended, monitoring stopped, and nothing was left in
-    /// the system that could ever re-shield — the apps stayed unlocked forever.
-    /// Unspent budget does not roll past the window it was armed in.
     override func intervalDidEnd(for activity: DeviceActivityName) {
         super.intervalDidEnd(for: activity)
-
-        if activity == activeUseActivity {
-            reapplyShields()
-            markActiveUseExpired()
-            notifyTimeExpired()
-            return
-        }
-
-        guard activity == continuousActivity else { return }
-        guard earnedTimeHasActuallyExpired() else { return }
-        reapplyShields()
-        markContinuousExpired()
+        lockIfDeadlinePassed()
     }
 
-    /// Guards against a stale schedule firing after the user has since earned
-    /// more time. Absence of a stored expiry means nothing is unlocked, so
-    /// re-applying shields is always safe.
-    private func earnedTimeHasActuallyExpired() -> Bool {
-        guard let expiry = UserDefaults(suiteName: appGroupID)?
-                .object(forKey: "mg_unlockExpiry") as? Date else { return true }
-        return expiry.timeIntervalSinceNow <= 5   // small tolerance for delivery jitter
-    }
-
-    /// Active-use mode: cumulative usage of the blocked apps/categories has
-    /// reached the earned budget.
+    /// Active use: the blocked apps have been used for the whole budget.
     override func eventDidReachThreshold(_ event: DeviceActivityEvent.Name, activity: DeviceActivityName) {
         super.eventDidReachThreshold(event, activity: activity)
         guard activity == activeUseActivity, event == usageThresholdEvent else { return }
-        reapplyShields()
-        markActiveUseExpired()
+        guard let s = session, s.mode == .activeUse else { return }
+
+        // You can't use an app for ten minutes in the two since the limit was set.
+        let elapsed = Date().timeIntervalSince(s.armedAt)
+        guard elapsed >= Double(s.budgetSeconds) * 0.8 - 30 else {
+            // A bogus early report also uses up the only one we'd get, so fall back
+            // to locking by the clock, at the soonest honest moment.
+            fallBackToClock(at: s.armedAt.addingTimeInterval(Double(s.budgetSeconds)), from: s)
+            return
+        }
+        defaults?.set(true, forKey: "mg_activeUseExpired")
+        applyShields()
         notifyTimeExpired()
     }
 
-    private func reapplyShields() {
-        let defaults = UserDefaults(suiteName: appGroupID)
+    private func lockIfDeadlinePassed() {
+        guard let s = session else { applyShields(); return }     // nothing is unlocked
+        guard s.deadline.timeIntervalSinceNow <= 5 else { return } // still running
+        applyShields()
+        if s.mode == .activeUse { notifyTimeExpired() }
+    }
 
-        // Mark expiry as consumed so the main app syncs state on next launch.
-        // (This previously only cleared the app-group copy while ScreenTimeManager
-        // wrote to UserDefaults.standard — i.e. it was a no-op. The manager now
-        // mirrors the expiry date into the app group, so this line does something,
-        // and markContinuousExpired() gives continuous mode the same explicit
-        // cross-process signal that active-use mode already had.)
-        defaults?.removeObject(forKey: "mg_unlockExpiry")
+    private func fallBackToClock(at date: Date, from old: Session) {
+        var s = old
+        s.deadline = date
+        if let data = try? JSONEncoder().encode(s) { defaults?.set(data, forKey: "mg_session") }
+        let cal = Calendar.current
+        let schedule = DeviceActivitySchedule(
+            intervalStart: cal.dateComponents([.hour, .minute, .second], from: date),
+            intervalEnd:   cal.dateComponents([.hour, .minute, .second], from: date.addingTimeInterval(20 * 60)),
+            repeats: false)
+        do {
+            try DeviceActivityCenter().startMonitoring(continuousActivity, during: schedule)
+        } catch {
+            // Can't arm a later lock, so lock now. Losing a few minutes is better
+            // than an unlock that never ends.
+            defaults?.set(true, forKey: "mg_activeUseExpired")
+            applyShields()
+        }
+    }
 
-        guard
-            let data = defaults?.data(forKey: "mg_activitySelection"),
-            let selection = try? JSONDecoder().decode(FamilyActivitySelection.self, from: data)
+    /// Must mirror ScreenTimeManager.applyRestrictions.
+    private func applyShields() {
+        guard let data = defaults?.data(forKey: "mg_activitySelection"),
+              let selection = try? JSONDecoder().decode(FamilyActivitySelection.self, from: data)
         else { return }
-
-        let apps = selection.applicationTokens
-        let cats = selection.categoryTokens
+        // Music and anything else on the always-open list never gets locked.
+        let open = defaults?.data(forKey: "mg_alwaysOpen")
+            .flatMap { try? JSONDecoder().decode(FamilyActivitySelection.self, from: $0) } ?? FamilyActivitySelection()
+        let apps = selection.applicationTokens.subtracting(open.applicationTokens)
+        let cats = selection.categoryTokens.subtracting(open.categoryTokens)
+        let webs = selection.webDomainTokens.subtracting(open.webDomainTokens)
         store.shield.applications          = apps.isEmpty ? nil : apps
-        store.shield.applicationCategories = cats.isEmpty ? nil : .specific(cats)
+        store.shield.applicationCategories = cats.isEmpty ? nil : .specific(cats, except: open.applicationTokens)
+        store.shield.webDomains            = webs.isEmpty ? nil : webs
+        store.shield.webDomainCategories   = cats.isEmpty ? nil : .specific(cats, except: open.webDomainTokens)
     }
 
-    /// Signals ScreenTimeManager (via the shared app group) that the
-    /// active-use budget ran out, so it can update its own @Published state
-    /// next time Algeblock is foregrounded or launched.
-    private func markActiveUseExpired() {
-        UserDefaults(suiteName: appGroupID)?.set(true, forKey: "mg_activeUseExpired")
-    }
-
-    /// Continuous-mode equivalent of markActiveUseExpired(): tells
-    /// ScreenTimeManager that shields were re-applied out-of-process, so it
-    /// drops its "unlocked" state on next foreground/launch even if its own
-    /// stored expiry date somehow still reads as future.
-    private func markContinuousExpired() {
-        UserDefaults(suiteName: appGroupID)?.set(true, forKey: "mg_continuousExpired")
-    }
-
-    /// Continuous mode's expiry notification is scheduled in advance by
-    /// ScreenTimeManager (it knows the exact expiry time). Active-use mode
-    /// doesn't know the real expiry time in advance, so this extension posts
-    /// it directly the moment the threshold actually fires.
+    /// Wall-clock sessions schedule this in advance, since they know when they
+    /// end. Active-use sessions don't, so it's sent from here.
     private func notifyTimeExpired() {
         let content   = UNMutableNotificationContent()
-        content.title = "Time's up! 🔒"
-        content.body  = "You've used up your earned screen time. Solve another problem to unlock more."
+        content.title = "Time's up"
+        content.body  = "Your apps are locked again."
         content.sound = .default
-        let request = UNNotificationRequest(identifier: "mg_timeExpired_active", content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "mg_timeExpired_active", content: content, trigger: nil))
     }
 }

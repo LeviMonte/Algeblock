@@ -2,390 +2,160 @@
 //  ProgressView.swift
 //  Algeblock
 //
+//  Two questions: are you on your phone less, and are you getting better?
+//
 
 import SwiftUI
+import Charts
 
 struct ProgressTabView: View {
     @EnvironmentObject var progress: UserProgress
-    @EnvironmentObject var streaks:  StreakManager
+    @EnvironmentObject var streaks: StreakManager
+    @EnvironmentObject var diet: ScreenDiet
+    @EnvironmentObject var screenTime: ScreenTimeManager
+    @EnvironmentObject var modes: FocusModes
 
-    /// nil = "Overall" (all subjects combined)
-    @State private var selectedSubject: MathSubject? = nil
+    @AppStorage("mg_selectedSubject") private var subjectRaw = MathSubject.integrals.rawValue
+    @State private var level: MathLevel = .basic
+    @State private var mastery: [MathEngine.TopicMastery] = []
+    private var subject: MathSubject { MathSubject(rawValue: subjectRaw) ?? .integrals }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
-                    // ── Static top section ──
-                    levelCard
-                    streakCard
-
-                    // ── Subject tabs (below streaks only) ──
-                    subjectTabBar
-
-                    // ── Stats change with subject ──
-                    statsGrid
-                    if let subject = selectedSubject {
-                        unlockLadder(for: subject)
-                    }
-                    timeCard
+                VStack(alignment: .leading, spacing: 36) {
+                    phoneTime
+                    skills
+                    totals
                 }
-                .padding()
+                .padding(20)
+                .frame(maxWidth: 620)
+                .frame(maxWidth: .infinity)
             }
-            .background(Color(.systemGroupedBackground))
+            .onPaper()
             .navigationTitle("Progress")
+            .onAppear { level = progress.highestUnlocked(for: subject); reload() }
+            .onChange(of: subjectRaw) { level = progress.highestUnlocked(for: subject); reload() }
+            .onChange(of: level) { reload() }
         }
     }
 
-    // MARK: - Level Card (unchanged)
+    private func reload() { mastery = MathEngine.shared.mastery(subject: subject, level: level) }
 
-    private var levelCard: some View {
-        VStack(spacing: 14) {
+    // MARK: - Phone time
+
+    private struct Bar: Identifiable { let date: Date; let minutes: Double; let limit: Double; var id: Date { date } }
+
+    private var bars: [Bar] {
+        diet.history(14).map { Bar(date: Calendar.current.startOfDay(for: $0.date),
+                                   minutes: Double($0.day.unlocked) / 60, limit: Double($0.allowance) / 60) }
+    }
+
+    private var week: [ScreenDiet.Day] { diet.history(7).map(\.day) }
+
+    private var phoneTime: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Heading("Unlocked time")
+            Text(trend).font(.subheadline).foregroundStyle(Ink.soft)
+            Chart(bars) { b in
+                BarMark(x: .value("Day", b.date, unit: .day), y: .value("Minutes", b.minutes), width: .ratio(0.62))
+                    .foregroundStyle(Ink.mark).cornerRadius(5)
+                LineMark(x: .value("Day", b.date, unit: .day), y: .value("Limit", b.limit))
+                    .interpolationMethod(.stepCenter)
+                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                    .foregroundStyle(Ink.soft)
+            }
+            .chartXAxis { AxisMarks(values: .stride(by: .day, count: 3)) { _ in AxisValueLabel(format: .dateTime.month(.abbreviated).day()) } }
+            .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { _ in AxisGridLine().foregroundStyle(Ink.rule); AxisValueLabel() } }
+            .chartYAxisLabel("minutes")
+            .frame(height: 180)
+            .accessibilityLabel("Minutes unlocked per day for two weeks. \(trend)")
+            Text("Dashed line: your daily limit").font(.footnote).foregroundStyle(Ink.soft)
+
+            VStack(spacing: 0) {
+                fact("Solved, then stayed locked", "\(week.reduce(0) { $0 + $1.kept })", "this week")
+                ForEach(modes.modes) { m in
+                    let n = modes.minutesThisWeek(m.id)
+                    if n > 0 { fact("\(m.name) time", "\(n) min", "this week") }
+                }
+                fact("Turned away at the block screen", "\(screenTime.walkAwaysToday)", "today")
+                fact("Unlocks because you were bored", "\(week.reduce(0) { $0 + $1.habit }) of \(week.reduce(0) { $0 + $1.unlocks })", "this week")
+            }
+        }
+    }
+
+    private var trend: String {
+        let h = diet.history(14).map(\.day.unlocked)
+        let last = h.prefix(7).reduce(0, +) / 60, this = h.suffix(7).reduce(0, +) / 60
+        guard last > 0 else { return this == 0 ? "Nothing unlocked yet." : "\(this) min over the last 7 days." }
+        if this == last { return "\(this) min over the last 7 days, the same as the week before." }
+        return "\(this) min over the last 7 days, \(abs(this - last)) \(this < last ? "less" : "more") than the week before."
+    }
+
+    private func fact(_ label: String, _ value: String, _ when: String) -> some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(label)
+                Spacer(minLength: 12)
+                Text(value).font(.headline.monospacedDigit())
+                Text(when).font(.footnote).foregroundStyle(Ink.soft)
+            }
+            .foregroundStyle(Ink.ink)
+            .padding(.vertical, 12)
+            Rule()
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: - Skills
+
+    private var skills: some View {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(progress.currentLevel.emoji + " " + progress.currentLevel.displayName)
-                        .font(.title2.weight(.bold))
-                    Text("XP rank \(progress.currentLevel.rawValue) of 4")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                Heading("What you can do")
+                Picker("Subject", selection: $subjectRaw) {
+                    ForEach(MathSubject.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
                 }
-                Spacer()
-                VStack {
-                    Text("\(progress.xp)")
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(.indigo)
-                    Text("XP")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(12)
-                .background(Color.indigo.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+                .tint(Ink.mark)
             }
+            Picker("Level", selection: $level) {
+                ForEach(MathLevel.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
+            .pickerStyle(.segmented)
 
-            if progress.xpToNextLevel != .max {
-                VStack(alignment: .leading, spacing: 4) {
-                    ProgressBar(value: progress.xpProgress, tint: .indigo)
-                        .frame(height: 8)
-                    HStack {
-                        Text("\(progress.xp) XP").font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        Text("\(progress.xpToNextLevel) XP to \(nextLevelName)")
-                            .font(.caption).foregroundStyle(.secondary)
+            if !progress.isUnlocked(level, for: subject) {
+                Text("Opens after \(progress.unlockRequirementText(level, for: subject)).")
+                    .font(.subheadline).foregroundStyle(Ink.soft)
+            }
+            VStack(spacing: 0) {
+                ForEach(mastery) { m in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(m.topic)
+                            Spacer(minLength: 12)
+                            Text("\(m.mastered) of \(m.kinds)").font(.subheadline.monospacedDigit()).foregroundStyle(Ink.soft)
+                        }
+                        Meter(value: m.share, color: m.share == 1 ? Ink.green : Ink.mark)
                     }
-                }
-            } else if progress.hasUnlockedExpertAnywhere {
-                Label("Max Rank Reached!", systemImage: "star.fill")
-                    .foregroundStyle(.yellow).font(.subheadline.weight(.semibold))
-            } else {
-                // XP rank is maxed but no subject has actually opened Expert yet.
-                // Saying "Max Level Reached" here was the contradiction: the dot
-                // row directly below still showed Expert padlocked. Rank and
-                // difficulty unlocks are separate ladders, so say which one is done.
-                VStack(alignment: .leading, spacing: 4) {
-                    Label("Max XP rank — Expert difficulty still locked",
-                          systemImage: "star.leadinghalf.filled")
-                        .foregroundStyle(.orange).font(.subheadline.weight(.semibold))
-                    Text("Rank comes from XP. Difficulty unlocks come from solving at the level below.")
-                        .font(.caption2).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            Divider().padding(.top, 2)
-
-            // The dot row is a *different* axis from the rank above: it's the
-            // union of difficulties unlocked across all subjects. Labelling it
-            // explicitly stops it reading as a contradiction of the rank badge.
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Difficulties unlocked (any subject)")
-                    .font(.caption2.weight(.semibold))
-                    .textCase(.uppercase)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                HStack(spacing: 8) {
-                    ForEach(MathLevel.allCases, id: \.rawValue) { level in
-                        let unlocked = progress.unlockedLevels.contains(level)
-                        VStack(spacing: 4) {
-                            ZStack {
-                                Circle()
-                                    .fill(unlocked ? Color.indigo : Color.gray.opacity(0.2))
-                                    .frame(width: 36, height: 36)
-                                if unlocked {
-                                    Text(level.emoji).font(.subheadline)
-                                } else {
-                                    Image(systemName: "lock.fill")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            Text(level.displayName)
-                                .font(.caption2)
-                                .foregroundStyle(unlocked ? .primary : .secondary)
-                        }
-                        if level != MathLevel.allCases.last {
-                            Rectangle()
-                                .fill(Color.gray.opacity(0.3))
-                                .frame(maxWidth: .infinity, maxHeight: 1)
-                                .padding(.bottom, 18)
-                        }
-                    }
+                    .foregroundStyle(Ink.ink)
+                    .padding(.vertical, 12)
+                    .accessibilityElement(children: .combine)
                 }
             }
-        }
-        .padding()
-        .background(.background, in: RoundedRectangle(cornerRadius: 20))
-    }
-
-    // MARK: - Streak Card (unchanged)
-
-    private var streakCard: some View {
-        VStack(spacing: 14) {
-            HStack {
-                Text("🔥 Streaks").font(.headline)
-                Spacer()
-                if streaks.consecutiveFirstTry > 0 {
-                    Text("\(streaks.streakMultiplierLabel) time bonus")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(Color.orange.opacity(0.15), in: Capsule())
-                        .foregroundStyle(.orange)
-                }
-            }
-
-            HStack(spacing: 0) {
-                StatBlock(value: "\(streaks.consecutiveFirstTry)", label: "Current\nFirst-Try Streak")
-                Divider().frame(height: 44)
-                StatBlock(value: "\(progress.longestStreak)", label: "Longest\nStreak")
-                Divider().frame(height: 44)
-                StatBlock(value: "\(progress.dailyStreakDays)", label: "Day\nStreak 📅")
-            }
-
-            let displayCount = min(max(11, streaks.consecutiveFirstTry), 20)
-            LazyVGrid(columns: Array(repeating: .init(.fixed(28)), count: displayCount > 10 ? 11 : displayCount), spacing: 6) {
-                ForEach(0..<displayCount, id: \.self) { i in
-                    Circle()
-                        .fill(i < streaks.consecutiveFirstTry ? Color.orange : Color.gray.opacity(0.2))
-                        .frame(width: 22, height: 22)
-                        .overlay {
-                            if i < streaks.consecutiveFirstTry {
-                                Text("🔥").font(.system(size: 10))
-                            }
-                        }
-                }
-            }
-        }
-        .padding()
-        .background(.background, in: RoundedRectangle(cornerRadius: 20))
-    }
-
-    // MARK: - Subject Tab Bar (below streaks only)
-
-    private var subjectTabBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                // "Overall" pill
-                Button {
-                    withAnimation(.spring(response: 0.3)) { selectedSubject = nil }
-                } label: {
-                    Text("Overall")
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(
-                            selectedSubject == nil ? Color.indigo : Color.gray.opacity(0.12),
-                            in: Capsule()
-                        )
-                        .foregroundStyle(selectedSubject == nil ? .white : .primary)
-                }
-                .buttonStyle(.plain)
-
-                ForEach(MathSubject.allCases, id: \.rawValue) { subject in
-                    Button {
-                        withAnimation(.spring(response: 0.3)) { selectedSubject = subject }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(subject.icon).font(.system(size: 12, design: .serif))
-                            Text(subject.shortName).font(.subheadline.weight(.medium))
-                        }
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(
-                            selectedSubject == subject ? subject.color : Color.gray.opacity(0.12),
-                            in: Capsule()
-                        )
-                        .foregroundStyle(selectedSubject == subject ? .white : .primary)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+            Text("A kind of problem counts once you've solved it first try, without a nudge, and known why it worked, three times over spaced-out tries.")
+                .font(.footnote).foregroundStyle(Ink.soft)
         }
     }
 
-    // MARK: - Stats Grid (subject-aware)
+    // MARK: - Totals
 
-    private var statsGrid: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(selectedSubject.map { "\($0.rawValue) Stats" } ?? "All-Time Stats")
-                .font(.headline)
-
-            LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 12) {
-                StatCard(
-                    icon: "checkmark.circle.fill", color: .green,
-                    value: "\(solvedCount)",
-                    label: "Problems Solved"
-                )
-                StatCard(
-                    icon: "bolt.fill", color: .yellow,
-                    value: "\(firstTryCount)",
-                    label: "First-Try Correct"
-                )
-                StatCard(
-                    icon: "percent", color: .blue,
-                    value: String(format: "%.0f%%", accuracyValue * 100),
-                    label: "First-Try Rate"
-                )
-                StatCard(
-                    icon: "star.fill", color: .purple,
-                    value: selectedSubject == nil ? "\(progress.xp) XP" : "—",
-                    label: "Total XP"
-                )
-            }
+    private var totals: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Heading("All time")
+            fact("Problems solved", "\(progress.totalSolved)", "")
+            fact("Right on the first try", progress.firstTryAccuracy.map { "\(Int(($0 * 100).rounded()))%" } ?? "—", "")
+            fact("In a row right now", "\(streaks.consecutiveFirstTry)", "best \(progress.longestStreak)")
+            fact("Days in a row", "\(progress.currentDayStreak)", "")
         }
-        .padding()
-        .background(.background, in: RoundedRectangle(cornerRadius: 20))
-        .animation(.easeInOut(duration: 0.2), value: selectedSubject?.rawValue)
-    }
-
-    // MARK: - Unlock Ladder (per subject)
-
-    /// Shows exactly what each difficulty costs in this subject, and how far
-    /// along the user is. Under the previous total-solves rule there was nothing
-    /// to show — every level shared one counter.
-    private func unlockLadder(for subject: MathSubject) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("\(subject.rawValue) Unlocks").font(.headline)
-
-            ForEach(MathLevel.allCases, id: \.rawValue) { level in
-                let unlocked = progress.isUnlocked(level, for: subject)
-                HStack(spacing: 10) {
-                    Text(level.emoji).font(.subheadline)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(level.displayName)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(unlocked ? .primary : .secondary)
-
-                        if let gate = UserProgress.gate(for: level) {
-                            let done = progress.solved(gate.prerequisite, for: subject)
-                            Text("\(min(done, gate.required))/\(gate.required) \(gate.prerequisite.displayName) solves")
-                                .font(.caption2).foregroundStyle(.secondary)
-                            ProgressBar(
-                                value: min(Double(done) / Double(gate.required), 1.0),
-                                tint: unlocked ? .green : subject.color
-                            )
-                            .frame(height: 5)
-                        } else {
-                            Text("Always available")
-                                .font(.caption2).foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer()
-                    Image(systemName: unlocked ? "checkmark.circle.fill" : "lock.fill")
-                        .font(.caption)
-                        .foregroundStyle(unlocked ? .green : .secondary)
-                }
-            }
-        }
-        .padding()
-        .background(.background, in: RoundedRectangle(cornerRadius: 20))
-    }
-
-    // MARK: - Time Card
-
-    private var timeCard: some View {
-        HStack {
-            Image(systemName: "clock.fill").foregroundStyle(.indigo).font(.title2)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Total Screen Time Earned")
-                    .font(.subheadline).foregroundStyle(.secondary)
-                Text(formattedTotalTime)
-                    .font(.title3.weight(.bold))
-            }
-            Spacer()
-        }
-        .padding()
-        .background(.background, in: RoundedRectangle(cornerRadius: 20))
-    }
-
-    // MARK: - Computed helpers
-
-    private var solvedCount: Int {
-        guard let s = selectedSubject else { return progress.totalSolved }
-        return progress.solved(for: s)
-    }
-    private var firstTryCount: Int {
-        guard let s = selectedSubject else { return progress.totalFirstTryCorrect }
-        return progress.firstTry(for: s)
-    }
-    private var accuracyValue: Double {
-        guard let s = selectedSubject else { return progress.firstTryAccuracy }
-        return progress.accuracy(for: s)
-    }
-
-    private var nextLevelName: String {
-        MathLevel(rawValue: progress.currentLevel.rawValue + 1)?.displayName ?? "Max"
-    }
-
-    private var formattedTotalTime: String {
-        let total = Int(progress.totalTimeEarned)
-        let hours = total / 3600
-        let minutes = (total % 3600) / 60
-        return hours > 0 ? "\(hours)h \(minutes)m" : "\(minutes) min"
-    }
-}
-
-// MARK: - Reusable Components
-
-struct ProgressBar: View {
-    let value: Double
-    let tint: Color
-    var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.gray.opacity(0.15))
-                Capsule()
-                    .fill(tint)
-                    .frame(width: geo.size.width * CGFloat(value))
-                    .animation(.easeInOut(duration: 0.5), value: value)
-            }
-        }
-    }
-}
-
-struct StatBlock: View {
-    let value: String
-    let label: String
-    var body: some View {
-        VStack(spacing: 4) {
-            Text(value).font(.title2.weight(.bold))
-            Text(label)
-                .font(.caption2).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-    }
-}
-
-struct StatCard: View {
-    let icon: String
-    let color: Color
-    let value: String
-    let label: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Image(systemName: icon).foregroundStyle(color).font(.title3)
-            Text(value).font(.title3.weight(.bold))
-            Text(label).font(.caption).foregroundStyle(.secondary)
-        }
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
     }
 }
