@@ -11,27 +11,28 @@ struct AlgeblockApp: App {
     @StateObject private var modes       = FocusModes()
 
     @AppStorage("mg_hasSeenOnboarding") private var hasSeenOnboarding = false
-    @AppStorage("mg_hasSeen15")         private var hasSeen15 = false
+    @AppStorage("mg_hasSeen20")         private var hasSeen20 = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .fullScreenCover(isPresented: Binding(
-                    get: { !hasSeenOnboarding || !hasSeen15 },
+                    get: { !hasSeenOnboarding || !hasSeen20 },
                     set: { if !$0 { finishIntro() } }
                 )) {
                     OnboardingView(isUpdate: hasSeenOnboarding, onDismiss: finishIntro)
                 }
                 .preferredColorScheme(.dark)
-                .task { screenTime.refreshAuthorizationStatus(); sync(); screenTime.follow(modes.study) }
+                .task { startOver(); screenTime.refreshAuthorizationStatus(); sync(); screenTime.follow(modes.study) }
                 .onChange(of: modes.study) { screenTime.follow(modes.study) }
+                .onChange(of: modes.modes) { sync() }
                 .onChange(of: screenTime.isAuthorized) { sync() }
                 .onChange(of: screenTime.blockedItems.map(\.id)) { sync() }
                 .onChange(of: scenePhase) {
                     // Back from the background can mean a new day, or a rule
                     // change whose waiting period is over.
-                    if scenePhase == .active { diet.refresh(); rewards.refresh(); sync() }
+                    if scenePhase == .active { startOver(); diet.refresh(); rewards.refresh(); sync() }
                     screenTime.publishShieldNotes(diet.shieldNotes, bedtime: diet.plan.bedtime)
                 }
                 // Outside .fullScreenCover, so the intro inherits these too.
@@ -44,8 +45,27 @@ struct AlgeblockApp: App {
         }
     }
 
+    /// 2.0 starts everyone at zero, once.
+    private func startOver() {
+        // Before the first unlock after a restart, saved data can't be read. That
+        // would look like it had never run.
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
+        FreshStart.runOnce {
+            progress.resetAll()
+            streaks.resetAll()
+            MathEngine.shared.resetMastery()
+            diet.forgetHistory()
+            modes.forgetHistory()
+        }
+    }
+
     /// Passes on changes whose day of waiting is over.
     private func sync() {
+        // Apps added to Gym during a workout open right away. An app with its own
+        // limit never does.
+        if let m = modes.modes.first(where: { $0.id == screenTime.session?.modeID }), m.kind == .gym {
+            screenTime.change(m, to: m.openIDs.filter { diet.appLimits[$0] == nil })
+        }
         if ScreenTimeManager.isDemo, diet.appLimits.isEmpty {
             diet.setLimit("demo-a", minutes: 15, goal: 5); diet.setLimit("demo-b", minutes: 40, goal: 30)
         }
@@ -66,7 +86,7 @@ struct AlgeblockApp: App {
     }
 
     private func finishIntro() {
-        hasSeen15 = true
+        hasSeen20 = true
         hasSeenOnboarding = true
         screenTime.requestNotificationPermission()
     }

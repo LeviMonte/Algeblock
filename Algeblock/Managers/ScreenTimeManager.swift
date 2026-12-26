@@ -566,6 +566,15 @@ class ScreenTimeManager: ObservableObject {
                                    armedAt: Date(), only: m.openIDs, modeID: m.id))
     }
 
+    /// Changes which apps a running mode has open. The end time doesn't move.
+    func change(_ m: FocusMode, to ids: [String]) {
+        guard var s = session, s.modeID == m.id, s.mode == .wallClock, s.only != ids else { return }
+        if let data = m.opens, let picked = try? JSONDecoder().decode(FamilyActivitySelection.self, from: data) { remember(picked) }
+        s.only = ids
+        save(s)
+        enforce()       // locks instead if it just ended
+    }
+
     /// A study break. Everything opens, for free.
     func startBreak(minutes: Int, hardStop: Date? = nil) -> Bool {
         let seconds = min(minutes * 60, hardStop.map { Int($0.timeIntervalSinceNow) } ?? .max)

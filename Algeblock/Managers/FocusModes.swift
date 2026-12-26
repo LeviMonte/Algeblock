@@ -10,7 +10,8 @@
 //  one or two apps the activity needs.
 //
 //  Without a few rules, "gym mode" with Instagram in it would be a free pass:
-//  • Its apps are picked ahead of time. Adding one takes a day to count.
+//  • You can change its apps any time, even halfway through a workout. More
+//    minutes or more days still take a day to count.
 //  • Three apps at most, and none that has its own limit.
 //  • A mode that opens something runs once a day, as many days a week as you
 //    said, and all of them together get 90 minutes a day.
@@ -54,8 +55,10 @@ struct FocusMode: Codable, Equatable, Identifiable {
 
     /// True if `new` could open more than this does.
     func isLoosened(by new: FocusMode) -> Bool {
-        guard !new.openIDs.isEmpty else { return false }
-        return !Set(new.openIDs).isSubset(of: openIDs) || new.minutes > minutes || new.perWeek > perWeek
+        // Gym counts even with no apps in it, or you could take them out, make it
+        // longer, and put them back.
+        guard kind == .gym || !new.openIDs.isEmpty else { return false }
+        return new.minutes > minutes || new.perWeek > perWeek
     }
 }
 
@@ -141,11 +144,32 @@ final class FocusModes: ObservableObject {
         guard let i = modes.firstIndex(where: { $0.id == new.id }) else { return .unchanged }
         guard new != modes[i] else { pending[new.id] = nil; save(); return .unchanged }
         if modes[i].isLoosened(by: new), !isFirstDay {
-            if pending[new.id]?.mode != new { pending[new.id] = Pending(mode: new, at: now().addingTimeInterval(ScreenDiet.loosenDelay)); save() }
+            modes[i].opens = new.opens; modes[i].openIDs = new.openIDs      // the apps don't wait
+            // Only a different length or number of days starts the wait over.
+            let old = pending[new.id]
+            let same = old.map { $0.mode.minutes == new.minutes && $0.mode.perWeek == new.perWeek } ?? false
+            pending[new.id] = Pending(mode: new, at: same ? old!.at : now().addingTimeInterval(ScreenDiet.loosenDelay))
+            save()
             return .waiting
         }
         modes[i] = new; pending[new.id] = nil; save()
         return .applied
+    }
+
+    /// Which apps a mode opens. Applies right away, even while it's running, and
+    /// leaves a waiting change to its length alone.
+    func setApps(_ id: String, data: Data?, ids: [String]) {
+        guard let i = modes.firstIndex(where: { $0.id == id }) else { return }
+        modes[i].opens = data; modes[i].openIDs = ids
+        pending[id]?.mode.opens = data; pending[id]?.mode.openIDs = ids
+        save()
+    }
+
+    /// "Reset all progress". Today stays, and so do the runs, because "four times a
+    /// week" is a rule and not a score.
+    func forgetHistory() {
+        free = free.filter { $0.key == today }
+        save()
     }
 
     @discardableResult
@@ -187,7 +211,7 @@ final class FocusModes: ObservableObject {
 
     func recordStart(_ m: FocusMode) {
         runs[today, default: [:]][m.id, default: 0] += m.minutes
-        if !m.openIDs.isEmpty { opened = [today: openMinutesToday + m.minutes]; addFree(m.minutes) }
+        if m.kind == .gym || !m.openIDs.isEmpty { opened = [today: openMinutesToday + m.minutes]; addFree(m.minutes) }
         if runs.count > 60 { for k in runs.keys.sorted().dropLast(56) { runs[k] = nil } }
         save()
     }
@@ -195,7 +219,7 @@ final class FocusModes: ObservableObject {
     func recordEarlyEnd(_ id: String, secondsLeft: Int) {
         guard let had = runs[today]?[id] else { return }
         runs[today]?[id] = max(0, had - secondsLeft / 60)
-        if modes.first(where: { $0.id == id })?.openIDs.isEmpty == false { addFree(-secondsLeft / 60) }
+        if id == FocusMode.Kind.gym.rawValue || modes.first(where: { $0.id == id })?.openIDs.isEmpty == false { addFree(-secondsLeft / 60) }
         save()
     }
 

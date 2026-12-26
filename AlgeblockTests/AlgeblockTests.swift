@@ -360,8 +360,7 @@ struct UserProgressUnlockTests {
         // The Progress card must not claim "Max Level Reached" in this state.
     }
 
-    /// It used to close them all, leaving only levels too easy to earn anything.
-    @Test func resetKeepsOpenLevelsOpen() {
+    @Test func resetGoesAllTheWayBackToBasic() {
         let p = freshProgress()
         solve(p, 5, .basic, .integrals)
         solve(p, 8, .intermediate, .integrals)
@@ -369,9 +368,26 @@ struct UserProgressUnlockTests {
 
         p.resetAll()
         #expect(p.totalSolved == 0)
-        #expect(p.isUnlocked(.advanced, for: .integrals) && !p.isUnlocked(.expert, for: .integrals))
+        for q in [p, UserProgress()] {                                  // now, and after a relaunch
+            #expect(q.highestUnlocked(for: .integrals) == .basic)
+            #expect(q.payLevel(for: .integrals) == .basic)              // so Basic earns in full again
+            #expect(q.solved(for: .integrals) == 0)
+        }
+    }
+
+    /// Levels kept open by the 1.5 reset close too.
+    @Test func theFreshStartRunsOnceAndOnlyOnce() {
+        let d = UserDefaults(suiteName: "fresh.\(UUID().uuidString)")!
+        UserDefaults.standard.set(["Integrals": 3], forKey: "mg_keptLevels")
+        let p = freshProgress()
+        solve(p, 5, .basic, .physics)
+        FreshStart.runOnce(d) { p.resetAll() }
         #expect(!p.isUnlocked(.intermediate, for: .physics))
-        for k in ["mg_highestEver", "mg_keptLevels"] { UserDefaults.standard.removeObject(forKey: k) }
+        #expect(UserDefaults.standard.object(forKey: "mg_keptLevels") == nil)
+        solve(p, 5, .basic, .physics)
+        FreshStart.runOnce(d) { p.resetAll() }
+        #expect(p.isUnlocked(.intermediate, for: .physics))
+        p.resetAll()
     }
 }
 }
@@ -554,13 +570,7 @@ struct RestartTests {
 extension SharedDefaultsTests {
 @Suite(.serialized) @MainActor
 struct TestInTests {
-    /// Resetting keeps levels open, so start from nothing instead.
-    private func fresh() -> UserProgress {
-        for k in ["mg_highestEver", "mg_keptLevels", "mg_testMissed"] { UserDefaults.standard.removeObject(forKey: k) }
-        let p = UserProgress(); p.resetAll()
-        for k in ["mg_highestEver", "mg_keptLevels"] { UserDefaults.standard.removeObject(forKey: k) }
-        return UserProgress()
-    }
+    private func fresh() -> UserProgress { UserProgress().resetAll(); return UserProgress() }
 
     @Test func twoCleanSolvesInARowOpenTheNextLevel() {
         let p = fresh()
@@ -574,15 +584,12 @@ struct TestInTests {
         #expect(p.highestEver(for: .physics) == .intermediate)
         #expect(UserProgress().isUnlocked(.intermediate, for: .physics))     // survives a relaunch
         p.resetAll()
-        #expect(UserProgress().isUnlocked(.intermediate, for: .physics))      // or nothing left would pay
-        #expect(UserProgress().payLevel(for: .physics) == .intermediate)      // and the easy one isn't worth more
-        #expect(UserProgress().highestEver(for: .physics) == .intermediate)      // so resetting isn't a raise
-        UserDefaults.standard.removeObject(forKey: "mg_highestEver")
+        #expect(!UserProgress().isUnlocked(.intermediate, for: .physics))
+        #expect(UserProgress().highestEver(for: .physics) == .basic)
     }
 
     @Test func passingATestDoesntCutPayRightAway() {
         let p = fresh()
-        UserDefaults.standard.removeObject(forKey: "mg_highestEver")
         for _ in 0..<2 {
             p.recordSolve(level: .intermediate, subject: .algebra, firstTry: true)
             p.recordTest(.intermediate, subject: .algebra, clean: true, on: "d1")
@@ -592,8 +599,7 @@ struct TestInTests {
         for _ in 0..<3 { p.recordSolve(level: .intermediate, subject: .algebra, firstTry: false) }
         #expect(p.payLevel(for: .algebra) == .intermediate)
         p.resetAll()
-        #expect(p.payLevel(for: .algebra) == .intermediate)       // resetting isn't a raise
-        UserDefaults.standard.removeObject(forKey: "mg_highestEver")
+        #expect(p.payLevel(for: .algebra) == .basic)
     }
 
     @Test func aMissStartsOverAndWaitsForTomorrow() {
@@ -700,19 +706,43 @@ struct FocusModeTests {
         #expect(m.blocker(study) == nil)                // locking has no limit
     }
 
-    @Test func addingAnAppToAModeWaits() {
+    @Test func gymAppsChangeAtOnceButMoreTimeWaits() {
         let c = TestClock(); let m = make(c)
         c.now += 86_400
         var gym = m.modes[0]; gym.openIDs = ["insta"]
-        #expect(m.request(gym) == .waiting)
-        #expect(m.modes[0].openIDs.isEmpty)
-        c.now += 86_401; m.refresh()
-        #expect(m.modes[0].openIDs == ["insta"])
-        gym.openIDs = []
         #expect(m.request(gym) == .applied)
+        #expect(m.modes[0].openIDs == ["insta"])
+        gym.minutes = 90; gym.openIDs = ["insta", "log"]
+        #expect(m.request(gym) == .waiting)
+        #expect(m.modes[0].openIDs == ["insta", "log"] && m.modes[0].minutes == 60)
+
+        // Halfway through a workout. The longer time stays on its way.
+        m.recordStart(m.modes[0])
+        m.setApps("gym", data: Data([1]), ids: ["log", "music"])
+        #expect(m.modes[0].openIDs == ["log", "music"])
+        #expect(m.blocker(m.modes[0]) == .alreadyDone)
+        #expect(m.free.values.reduce(0, +) == 60)
+        c.now += 86_401; m.refresh()
+        #expect(m.modes[0].minutes == 90 && m.modes[0].openIDs == ["log", "music"])
+
+        // Emptying it isn't a way around the wait.
+        gym = m.modes[0]; gym.openIDs = []; gym.perWeek = 7
+        #expect(m.request(gym) == .waiting)
+        #expect(m.modes[0].openIDs.isEmpty && m.modes[0].perWeek == 4)
         let list = FocusModes.OpenList(data: Data(), ids: ["insta"])
         #expect(m.requestAlwaysOpen(list) == .waiting)
         #expect(m.alwaysOpen == nil)
+    }
+
+    @Test func resettingKeepsTheWeeklyRuleAndToday() {
+        let c = TestClock(); let m = make(c)
+        var gym = m.modes[0]; gym.openIDs = ["log"]; gym.perWeek = 1
+        m.request(gym); m.recordStart(gym)
+        m.forgetHistory()
+        #expect(m.free.count == 1)                      // today's time was really open
+        c.now += 86_400
+        m.forgetHistory()
+        #expect(m.free.isEmpty && m.blocker(gym) == .weekFull)
     }
 
     @Test func modesThatOnlyLockCanRunAnyTime() {

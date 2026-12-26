@@ -128,9 +128,11 @@ struct SettingsView: View {
                     progress.resetAll()
                     streaks.resetAll()
                     MathEngine.shared.resetMastery()
+                    diet.forgetHistory()
+                    modes.forgetHistory()
                 }
             } message: {
-                Text("Erases your stats, streak and what you've mastered. Levels you've opened stay open. Your limits, blocked apps and today's used time stay, and problems you've already seen won't come back.")
+                Text("Every subject goes back to Basic. Your stats, streak and history are erased, and there's no undo. Your limits, blocked apps and the time you've used today stay.")
             }
         }
     }

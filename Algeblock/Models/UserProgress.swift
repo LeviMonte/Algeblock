@@ -141,11 +141,10 @@ class UserProgress: ObservableObject {
     func isUnlocked(_ level: MathLevel, for subject: MathSubject) -> Bool {
         guard let gate = Self.gate(for: level) else { return true }   // Basic
         return solved(gate.prerequisite, for: subject) >= gate.required
-            || max(tested[subject.rawValue] ?? 0, kept[subject.rawValue] ?? 0) >= level.rawValue
+            || (tested[subject.rawValue] ?? 0) >= level.rawValue
     }
 
-    /// The highest level ever opened, which resetting doesn't forget. Without it,
-    /// "Reset all progress" turned Basic back into top pay.
+    /// The highest level opened since the last reset.
     func highestEver(for subject: MathSubject) -> MathLevel {
         let key = "mg_highestEver", d = UserDefaults.standard
         var all = d.dictionary(forKey: key) as? [String: Int] ?? [:]
@@ -164,10 +163,6 @@ class UserProgress: ObservableObject {
               solved(top, for: subject) < Self.testLength + 3 else { return top }
         return gate.prerequisite
     }
-
-    /// Levels that were open when progress was reset. They stay open: closing them
-    /// left only levels that no longer pay, so there was nothing left to earn from.
-    @Published private var kept: [String: Int] = UserDefaults.standard.dictionary(forKey: "mg_keptLevels") as? [String: Int] ?? [:]
 
     // MARK: - Testing in
 
@@ -421,12 +416,15 @@ class UserProgress: ObservableObject {
     }
     func resetStreak() { currentStreak = 0 }
 
+    /// Goes up with every reset, so a problem that's open on screen can be dropped.
+    @Published private(set) var resets = 0
+
+    /// Back to the first day: every subject at Basic, and Basic pays in full again.
+    /// Someone could reset to get easy problems paying again, but it costs them
+    /// everything they've opened, and the daily limit doesn't move.
     func resetAll() {
-        for s in MathSubject.allCases { kept[s.rawValue] = highestEver(for: s).rawValue }
-        UserDefaults.standard.set(kept, forKey: "mg_keptLevels")
-        // Not testMissed: a reset isn't another try at today's test.
-        tested = [:]; testRun = [:]
-        for k in [Keys.tested, Keys.testRun] { UserDefaults.standard.removeObject(forKey: k) }
+        tested = [:]; testRun = [:]; testMissed = [:]
+        for k in [Keys.tested, Keys.testRun, Keys.testMissed, "mg_highestEver", "mg_keptLevels"] { UserDefaults.standard.removeObject(forKey: k) }
         totalSolved           = 0
         totalFirstTryCorrect  = 0
         totalAttempted        = 0
@@ -445,6 +443,7 @@ class UserProgress: ObservableObject {
         firstTryPerSubject    = [:]
         attemptedPerSubject   = [:]
         solvedPerSubjectLevel = [:]
+        resets += 1
     }
 
     // MARK: - Per-Subject Helpers
@@ -489,5 +488,17 @@ class UserProgress: ObservableObject {
 
         /// Retired: cached unlock list from the total-solves model.
         static let legacyUnlockedPerSubject = "mg_unlockedPerSubject"
+    }
+}
+
+// MARK: - The 2.0 reset
+
+/// 2.0 replaced the problems and the levels, so everyone starts from Basic. Once.
+enum FreshStart {
+    static let key = "mg_freshStart20"
+    static func runOnce(_ defaults: UserDefaults = .standard, _ reset: () -> Void) {
+        guard !defaults.bool(forKey: key) else { return }
+        reset()
+        defaults.set(true, forKey: key)
     }
 }

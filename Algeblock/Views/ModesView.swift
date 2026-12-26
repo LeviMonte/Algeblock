@@ -68,14 +68,18 @@ struct ModesView: View {
                 Image(systemName: m.symbol).font(.title2).foregroundStyle(Ink.mark).frame(width: 34)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(m.name).font(.padHeading)
-                    Text(m.openIDs.isEmpty && m.kind == .gym ? "Pick your workout apps first." : m.line).font(.subheadline).foregroundStyle(Ink.soft)
+                    Text(m.line).font(.subheadline).foregroundStyle(Ink.soft)
                 }
                 Spacer(minLength: 8)
                 Button("Edit") { editing = modes.pending[m.id]?.mode ?? m }.font(.headline).foregroundStyle(Ink.mark).frame(minWidth: 44, minHeight: 44)
             }
-            Button(label(m, blocker)) { start(m) }
+            if m.kind == .gym, m.openIDs.isEmpty, screenTime.session == nil, screenTime.isAuthorized {
+                Button("Pick your workout apps") { editing = modes.pending[m.id]?.mode ?? m }.buttonStyle(SolidButton())
+            } else {
+              Button(label(m, blocker)) { start(m) }
                 .buttonStyle(SolidButton())
                 .disabled(blocker != nil || screenTime.session != nil || !screenTime.isAuthorized || lateForThis(m))
+            }
             let week = modes.minutesThisWeek(m.id)
             if week > 0 { Text("\(week) min this week").font(.subheadline).foregroundStyle(Ink.soft) }
         }
@@ -85,6 +89,7 @@ struct ModesView: View {
 
     private func label(_ m: FocusMode, _ b: FocusModes.Blocker?) -> String {
         if !screenTime.isAuthorized { return "Needs Screen Time permission" }
+        if screenTime.session?.modeID == m.id { return "On now" }
         if screenTime.session != nil { return "Something's already running" }
         if lateForThis(m) { return "Not after bedtime" }
         switch b {
@@ -105,6 +110,22 @@ struct ModesView: View {
         guard !failed else { return }
         modes.recordStart(m)
         dismiss()
+    }
+}
+
+// MARK: - Picking apps
+
+extension FocusMode {
+    var selection: FamilyActivitySelection {
+        opens.flatMap { try? JSONDecoder().decode(FamilyActivitySelection.self, from: $0) } ?? FamilyActivitySelection()
+    }
+    /// Why these apps can't be part of a mode, or nil when they can.
+    func problem(with picked: FamilyActivitySelection, limited: some Collection<String>) -> String? {
+        let ids = ScreenTimeManager.list(picked).map(\.id)
+        if !picked.categoryTokens.isEmpty { return "Pick apps one by one, not a whole category." }
+        if ids.count > Self.maxOpen { return "Three at most, so nothing changed." }
+        if ids.contains(where: limited.contains) { return "One of those has its own limit, so it can't be part of a mode." }
+        return nil
     }
 }
 
@@ -136,7 +157,7 @@ private struct ModeEditor: View {
                         Button(mode.openIDs.isEmpty ? "Choose apps" : "Change apps") { showPicker = true }
                         if let problem { Text(problem).foregroundStyle(Ink.red) }
                     } header: { Text("Stays open") } footer: {
-                        Text("Up to \(FocusMode.maxOpen) apps you need for this. You only have to pick ones you've blocked.")
+                        Text("Up to \(FocusMode.maxOpen) apps you need for this. You only have to pick ones you've blocked. You can change them any time, even during a workout.")
                     }
                 }
                 if !mode.openIDs.isEmpty {
@@ -165,27 +186,21 @@ private struct ModeEditor: View {
             .familyActivityPicker(isPresented: $showPicker, selection: $picked)
             .onChange(of: showPicker) { _, showing in if !showing { took() } }
             .onAppear(perform: load)
-            .alert("Starts tomorrow", isPresented: $waiting) { Button("OK") { dismiss() } } message: {
-                Text("This opens more than before, so it waits 24 hours. You can cancel it until then.")
+            .alert("The extra time starts tomorrow", isPresented: $waiting) { Button("OK") { dismiss() } } message: {
+                Text("Your apps are saved now. More minutes or more days wait 24 hours, and you can cancel that until then.")
             }
         }
         .tint(Ink.mark)
     }
 
     private func load() {
-        picked = mode.opens.flatMap { try? JSONDecoder().decode(FamilyActivitySelection.self, from: $0) } ?? FamilyActivitySelection()
+        picked = mode.selection
     }
 
     private func took() {
-        let ids = ScreenTimeManager.list(picked).map(\.id)
-        if !picked.categoryTokens.isEmpty {
-            problem = "Pick apps one by one, not a whole category."
-        } else if ids.count > FocusMode.maxOpen {
-            problem = "Three at most."
-        } else if ids.contains(where: { diet.appLimits[$0] != nil }) {
-            problem = "One of those has its own limit, so it can't be part of a mode."
-        } else {
-            problem = nil
+        problem = mode.problem(with: picked, limited: diet.appLimits.keys)
+        if problem == nil {
+            let ids = ScreenTimeManager.list(picked).map(\.id)
             screenTime.remember(picked)
             mode.opens = ids.isEmpty ? nil : try? JSONEncoder().encode(picked)
             mode.openIDs = ids

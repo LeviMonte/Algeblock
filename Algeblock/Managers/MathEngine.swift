@@ -197,8 +197,9 @@ final class MathEngine {
         }
     }
 
-    /// "Reset All Progress". Seen problems stay seen.
+    /// "Reset All Progress". Seen problems stay seen, and half-finished ones go.
     func resetMastery() {
+        open = [:]
         scheduler.forgetMastery()
         save()
     }

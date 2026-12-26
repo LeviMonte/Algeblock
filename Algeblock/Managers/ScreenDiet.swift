@@ -566,6 +566,12 @@ final class ScreenDiet: ObservableObject {
         if today.cap > 0 { let cap = max(today.cap, totalAllowance); mutateToday { $0.cap = cap } }
     }
 
+    /// "Reset all progress". Today stays, because today's minutes are already used.
+    func forgetHistory() {
+        days = days.filter { $0.key == key(now()) }
+        store(days, Keys.days)
+    }
+
     @discardableResult
     func requestCap(_ minutes: Int) -> ChangeResult {
         guard minutes != capMinutes else { clearPendingCap(); return .unchanged }

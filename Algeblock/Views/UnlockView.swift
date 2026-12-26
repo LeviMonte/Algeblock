@@ -98,6 +98,8 @@ struct UnlockView: View {
             .onChange(of: subjectRaw) { if phase != .home { goHome() } }
             .onAppear { diet.refresh(); arrive(); publishNote() }
             .onChange(of: screenTime.pendingApp) { arrive() }
+            // Reset while a problem was open. It may be at a level that just closed.
+            .onChange(of: progress.resets) { phase = .home; attempt = nil }
             .onChange(of: diet.target) { publishNote() }
             .sheet(isPresented: $showModes) { ModesView() }
         }
@@ -478,6 +480,9 @@ struct ClockHeader: View {
     @EnvironmentObject var screenTime: ScreenTimeManager
     @EnvironmentObject var diet: ScreenDiet
     @EnvironmentObject var modes: FocusModes
+    @State private var showPicker = false
+    @State private var picked = FamilyActivitySelection()
+    @State private var problem: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -536,7 +541,8 @@ struct ClockHeader: View {
         TimeSwipe(value: Double(screenTime.timeRemainingSeconds) / Double(max(1, total(s))),
                   text: s.mode == .wallClock ? screenTime.formattedTimeRemaining
                                              : "Up to \(StreakManager.minutes(screenTime.timeRemainingSeconds))")
-        if let mode { Text(mode.openIDs.isEmpty ? mode.line : "Only your \(mode.name.lowercased()) apps are open.").foregroundStyle(Ink.soft) }
+        if let mode, mode.kind == .gym { gymApps(s, mode) }
+        else if let mode { Text(mode.line).foregroundStyle(Ink.soft) }
         else if s.mode == .activeUse { Text("Only counts while a blocked app is open.").foregroundStyle(Ink.soft) }
         if s.mode == .activeUse {
             Text("iOS doesn't say how much you've used, so locking early may not give much back.").font(.subheadline).foregroundStyle(Ink.soft)
@@ -547,6 +553,34 @@ struct ClockHeader: View {
         }
         .buttonStyle(LineButton())
     }
+
+    /// What the workout has open, and a way to change it without stopping.
+    private func gymApps(_ s: UnlockSession, _ mode: FocusMode) -> some View {
+        let open = s.only ?? []
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Text(open.isEmpty ? "No apps are open yet." : "Open:").foregroundStyle(Ink.soft)
+                ForEach(open, id: \.self) { BlockedItemLabel(item: screenTime.item($0)).labelStyle(.iconOnly) }
+            }
+            .accessibilityElement(children: .combine)
+            if let problem { Text(problem).foregroundStyle(Ink.red) }
+            Button(open.isEmpty ? "Add apps" : "Add or change apps") {
+                picked = mode.selection
+                showPicker = true
+            }
+            .buttonStyle(LineButton())
+        }
+        .familyActivityPicker(isPresented: $showPicker, selection: $picked)
+        .onChange(of: showPicker) { _, showing in
+            guard !showing else { return }
+            problem = mode.problem(with: picked, limited: diet.appLimits.keys)
+            guard problem == nil else { return }
+            screenTime.remember(picked)
+            let ids = ScreenTimeManager.list(picked).map(\.id)
+            modes.setApps(mode.id, data: ids.isEmpty ? nil : try? JSONEncoder().encode(picked), ids: ids)
+        }
+    }
+
     private func total(_ s: UnlockSession) -> Int {
         s.mode == .activeUse ? s.budgetSeconds : Int(s.deadline.timeIntervalSince(s.armedAt))
     }
