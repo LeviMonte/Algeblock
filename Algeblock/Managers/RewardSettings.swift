@@ -126,7 +126,7 @@ final class RewardSettings: ObservableObject {
         let wanted = min(max(seconds, Self.minSeconds), Self.maxSeconds)
         if wanted > self.seconds(for: subject, level: level) {
             if raises[key]?.seconds != wanted {
-                raises[key] = Raise(seconds: wanted, at: now().addingTimeInterval(ScreenDiet.loosenDelay))
+                raises[key] = Raise(seconds: wanted, at: now().addingTimeInterval(ScreenDiet.limitDelay))
             }
         } else {
             raises[key] = nil

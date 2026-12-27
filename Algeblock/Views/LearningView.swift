@@ -6,7 +6,7 @@
 import SwiftUI
 
 struct LearningView: View {
-    @AppStorage("mg_selectedSubject") private var subjectRaw = MathSubject.integrals.rawValue
+    @AppStorage("mg_selectedSubject") private var subjectRaw = MathSubject.algebra.rawValue
     private var subject: MathSubject { MathSubject(rawValue: subjectRaw) ?? .integrals }
 
     var body: some View {

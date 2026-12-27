@@ -14,6 +14,7 @@ import SwiftUI
 
 struct RewardSettingsView: View {
     @EnvironmentObject var rewards: RewardSettings
+    @EnvironmentObject var diet: ScreenDiet
     @Environment(\.dismiss) private var dismiss
 
     @State private var showLockSheet     = false
@@ -25,6 +26,11 @@ struct RewardSettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                if Strictness.pay(diet.level) > 1 {
+                    Section {
+                        Text("You're on \(Strictness.names[diet.level]), so right now problems pay \(Strictness.pay(diet.level).formatted()) times these amounts.")
+                    }
+                }
                 lockStatusSection
 
                 ForEach(MathSubject.allCases, id: \.rawValue) { subject in
@@ -60,7 +66,7 @@ struct RewardSettingsView: View {
                 }
 
                 Section("How it works") {
-                    Text("These are starting amounts. A nudge halves them, levels you've outgrown pay less, and your daily limit applies to all of it. Raising one takes a day.")
+                    Text("These are starting amounts. A nudge halves them, levels you've outgrown pay less, and your daily limit applies to all of it. What you get is rounded up to a whole minute. Raising one takes a day.")
                         .font(.caption).foregroundStyle(Ink.soft)
                     Text("Setting a difficulty to 0 makes it worth no time at all, which is useful for making sure the easy stuff doesn't count.")
                         .font(.caption).foregroundStyle(Ink.soft)

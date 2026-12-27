@@ -35,7 +35,7 @@ struct SettingsView: View {
     @AppStorage("mg_accountabilitySetupDone") private var accountabilityDone = false
     @AppStorage("mg_accountabilityPartner")   private var partnerName = ""
 
-    private enum Sheet: String, Identifiable { case apps, report, partner, rewards, limit, modes, open, privacy; var id: String { rawValue } }
+    private enum Sheet: String, Identifiable { case apps, sites, strict, report, partner, rewards, limit, modes, open, privacy; var id: String { rawValue } }
     @State private var sheet: Sheet?
     @State private var showResetConfirm = false
 
@@ -59,6 +59,7 @@ struct SettingsView: View {
                     if let cap = diet.pendingCap, let at = diet.pendingCapAt {
                         waiting("Goes up to \(cap) min", at)
                     }
+                    row("How strict", Strictness.names[diet.level], .strict)
                     row("What each level earns", rewardStatus, .rewards)
                 } header: { Text("Time") } footer: {
                     Text("Lowering a limit happens right away. Raising one takes a day.")
@@ -66,6 +67,7 @@ struct SettingsView: View {
 
                 Section {
                     row("Blocked apps", blockedSummary, .apps)
+                    row("Websites by name", screenTime.sites.isEmpty ? "None yet" : "\(screenTime.sites.count) blocked", .sites)
                     row("Always open", openSummary, .open)
                     row("Gym, study and meals", "", .modes)
                     Toggle("Only count time while a blocked app is open", isOn: $screenTime.activeUseOnlyMode)
@@ -113,6 +115,8 @@ struct SettingsView: View {
             .sheet(item: $sheet) { s in
                 switch s {
                 case .apps:    AppPickerView()
+                case .sites:   SitesView()
+                case .strict:  StrictnessView()
                 case .report:  ReportProblemView()
                 case .partner: AccountabilityView()
                 case .rewards: RewardSettingsView()
@@ -190,8 +194,8 @@ extension FamilyActivitySelection {
 struct PrivacyView: View {
     @Environment(\.dismiss) private var dismiss
     private let parts = [
-        ("Nothing leaves your phone", "Algeblock doesn't collect, send or share any personal data. Your progress, limits, goals, modes, history and settings are stored on this device and never sent to a server. There are no ads, analytics or tracking."),
-        ("It doesn't know which apps you block", "Apple gives Algeblock anonymous tokens instead of app names. iOS draws the names and icons you see. If you only count time while a blocked app is open, iOS measures that and tells Algeblock only that the time ran out."),
+        ("Nothing leaves your phone", "Algeblock doesn't collect, send or share any personal data. Your progress, limits, goals, modes, blocked websites, history and settings are stored on this device and never sent to a server. There are no ads, analytics or tracking."),
+        ("It doesn't keep the names of your apps", "Apple gives Algeblock anonymous tokens instead of app names. iOS draws the names and icons you see, and tells the block screen which app is locked so it can say so. That name is never saved or sent. If you only count time while a blocked app is open, iOS measures that and tells Algeblock only that the time ran out."),
         ("Reporting a problem", "Your Mail app opens with a message you can read and change before you send it."),
         ("Questions", "Email levimonte18@gmail.com."),
     ]

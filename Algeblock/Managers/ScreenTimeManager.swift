@@ -148,19 +148,21 @@ class ScreenTimeManager: ObservableObject {
 
     // MARK: - Block List Change Gating
 
-    /// How long a removal waits, and how long you then have to confirm it.
+    /// How long you have to confirm a removal once its wait is over. The wait
+    /// itself depends on how strict things are; see Strictness.
     ///
     /// ⚠️ This was 15 minutes, or any three solved problems, which made switching
     /// the app off cheaper than earning ten minutes with it. And a request never
     /// expired, so filing one once left a permanent off switch.
-    static let shrinkCooldown: TimeInterval = 24 * 3600
-    static let confirmWindow:  TimeInterval = 3 * 3600
+    static let confirmWindow:  TimeInterval = 12 * 3600
 
     struct PendingSelectionChange: Codable, Equatable {
         /// JSON-encoded FamilyActivitySelection (the type is Codable but not
         /// Equatable, so we compare and store the encoded form).
         var proposedData:    Data
         var requestedAt:     Date
+        /// Saved, because how strict things are can change while it waits.
+        var readyAt:         Date? = nil
 
         var proposed: FamilyActivitySelection? {
             try? JSONDecoder().decode(FamilyActivitySelection.self, from: proposedData)
@@ -179,6 +181,7 @@ class ScreenTimeManager: ObservableObject {
 
     private enum Activity {
         static let continuous = DeviceActivityName("mg_earnedTime")        // wall-clock safety net
+        static let backstop   = DeviceActivityName("mg_earnedTime_backstop") // the whole minute after it
         static let activeUse  = DeviceActivityName("mg_earnedTime_active") // usage-threshold budget
     }
     private enum EventName {
@@ -198,6 +201,8 @@ class ScreenTimeManager: ObservableObject {
         // already know whether an unlock is running.
         loadSession()
         loadSelection()
+        // Nothing blocked yet, so whatever comes next is new, not left from 1.4.
+        if UserDefaults.standard.object(forKey: Keys.blockedSince) == nil { UserDefaults.standard.set([String: Date](), forKey: Keys.blockedSince) }
         loadPendingChange()
         refreshAuthorizationStatus()
         resume()
@@ -273,6 +278,15 @@ class ScreenTimeManager: ObservableObject {
             return .appliedImmediately
         }
 
+        // A wrong tap can be taken back for ten minutes.
+        let kept = Set(Self.list(proposed).map(\.id)), gone = blockedItems.map(\.id).filter { !kept.contains($0) }
+        let since = UserDefaults.standard.dictionary(forKey: Keys.blockedSince) as? [String: Date] ?? [:]
+        if gone.allSatisfy({ id in since[id].map { AppClock.shared.now.timeIntervalSince($0) < SiteList.undoTime } ?? false }) {
+            clearPendingChange()
+            activitySelection = proposed
+            return .appliedImmediately
+        }
+
         guard let data = try? JSONEncoder().encode(proposed) else { return .unchanged }
 
         // Anything added in the same visit starts now. It used to wait a day
@@ -290,8 +304,8 @@ class ScreenTimeManager: ObservableObject {
             return .gated
         }
 
-        let change = PendingSelectionChange(proposedData: data,
-                                            requestedAt: AppClock.shared.now)
+        let now = AppClock.shared.now
+        let change = PendingSelectionChange(proposedData: data, requestedAt: now, readyAt: now.addingTimeInterval(Strictness.wait()))
         pendingChange = change
         persistPendingChange()
         return .gated
@@ -299,7 +313,7 @@ class ScreenTimeManager: ObservableObject {
 
     /// Cooldown path: the moment the pending change becomes committable by waiting.
     var pendingChangeUnlockDate: Date? {
-        pendingChange.map { $0.requestedAt.addingTimeInterval(Self.shrinkCooldown) }
+        pendingChange.map { $0.readyAt ?? $0.requestedAt.addingTimeInterval(24 * 3600) }
     }
 
     var pendingChangeSecondsRemaining: Int {
@@ -399,6 +413,47 @@ class ScreenTimeManager: ObservableObject {
         let cats = p.shields.categories
         store.shield.applicationCategories = cats.isEmpty ? nil : .specific(cats, except: p.exceptApps)
         store.shield.webDomainCategories   = cats.isEmpty ? nil : .specific(cats, except: p.exceptWebs)
+        // Sites blocked by name open only with everything else. Not on the
+        // active-use timer: iOS can't count time on them, so it would never run out.
+        // Not on a quick reply either: Safari can keep a page working after a lock.
+        var sitesOpen = false
+        if case .everything = opening { sitesOpen = session?.mode == .wallClock && session?.isQuick == false }
+        store.webContent.blockedByFilter   = sitesOpen || sites.isEmpty ? nil : .specific(Set(sites.map { WebDomain(domain: $0) }))
+    }
+
+    // MARK: - Websites by name
+
+    /// Shared with the monitor extension, which blocks them again when time's up.
+    @Published private(set) var sites: [String] = UserDefaults(suiteName: "group.com.monte.integate")?.stringArray(forKey: "mg_blockedSites") ?? []
+    @Published private(set) var pendingSites: SiteList.Pending? =
+        UserDefaults.standard.data(forKey: "mg_blockedSitesPending").flatMap { try? JSONDecoder().decode(SiteList.Pending.self, from: $0) }
+
+    /// Blocks new ones now. Ones taken off the list wait, like unblocking an app.
+    func requestSites(_ new: [String]) {
+        let now = AppClock.shared.now
+        // A wrong tap can be taken back for ten minutes.
+        var added = UserDefaults.standard.dictionary(forKey: "mg_sitesSince") as? [String: Date] ?? [:]
+        let fresh = Set(sites.filter { s in added[s].map { now.timeIntervalSince($0) < SiteList.undoTime } ?? false })
+        for s in new where !sites.contains(s) { added[s] = now }
+        UserDefaults.standard.set(added.filter { new.contains($0.key) || sites.contains($0.key) }, forKey: "mg_sitesSince")
+        let old = sites.filter { new.contains($0) || !fresh.contains($0) }
+        var next = SiteList.change(from: old, to: new, wait: Strictness.wait(), now: now)
+        // Changing something else doesn't restart the wait, unless more is coming off.
+        if let old = pendingSites, let later = next.later,
+           Set(sites).subtracting(later.sites).subtracting(fresh).isSubset(of: Set(sites).subtracting(old.sites)) { next.later?.at = old.at }
+        saveSites(next.now, next.later)
+    }
+    func keepSites() { saveSites(sites, nil) }
+    func refreshSites() {
+        if let p = pendingSites, p.at <= AppClock.shared.now { saveSites(p.sites, nil) }
+    }
+    private func saveSites(_ now: [String], _ later: SiteList.Pending?) {
+        pendingSites = later
+        UserDefaults.standard.set(later.flatMap { try? JSONEncoder().encode($0) }, forKey: "mg_blockedSitesPending")
+        guard now != sites else { return }
+        sites = now
+        sharedDefaults?.set(now, forKey: "mg_blockedSites")
+        enforce()
     }
 
     private static func items(_ s: FamilyActivitySelection) -> Shields.Items {
@@ -534,7 +589,7 @@ class ScreenTimeManager: ObservableObject {
         // of the session entirely.
         // Active use needs something to measure. With nothing selected there's no
         // usage event to arm and nothing would ever re-lock, so use the wall clock.
-        let mode = session?.mode ?? (activeUseOnlyMode && hasSelection ? .activeUse : .wallClock)
+        let mode = session?.mode ?? (activeUseOnlyMode && hasApps ? .activeUse : .wallClock)
         let now = Date(), remaining = activeSecondsRemaining
         let untilStop = hardStop.map { max(0, Int($0.timeIntervalSince(now))) } ?? .max
         let applied   = max(0, min(seconds, maxSeconds - remaining, untilStop - remaining))
@@ -606,7 +661,7 @@ class ScreenTimeManager: ObservableObject {
         }
         func stop(round: Int, at date: Date, from n: Int) {
             remind(n, "Stop. Break time.", "Round \(round) is done. Tap to start your \(s.plan.rest) minutes.", at: date)
-            remind(n + 1, "Seriously, stop.", "Breaks are part of it. Yours is waiting.", at: date.addingTimeInterval(180))
+            remind(n + 1, "Your break's still waiting", "Take it. You'll get more done after.", at: date.addingTimeInterval(180))
         }
         switch s.phase {
         case .working:
@@ -673,7 +728,7 @@ class ScreenTimeManager: ObservableObject {
         guard let s = session else { return false }
         timeRemainingSeconds = s.mode == .wallClock ? activeSecondsRemaining : s.budgetSeconds
         let running = deviceActivityCenter.activities
-        if replacing || !running.contains(Activity.continuous) {
+        if replacing || !running.contains(Activity.continuous) || !running.contains(Activity.backstop) {
             guard startWallClockMonitoring(until: s.deadline) else { return false }
         }
 
@@ -769,7 +824,7 @@ class ScreenTimeManager: ObservableObject {
         timeRemainingSeconds = 0
         sharedDefaults?.removeObject(forKey: Keys.activeUseExpiredFlag)
         notificationCenter.removePendingNotificationRequests(withIdentifiers: ["mg_timeExpired"])
-        deviceActivityCenter.stopMonitoring([Activity.continuous, Activity.activeUse])
+        deviceActivityCenter.stopMonitoring([Activity.continuous, Activity.backstop, Activity.activeUse])
         applyRestrictions()
     }
 
@@ -804,13 +859,15 @@ class ScreenTimeManager: ObservableObject {
     /// way to lose callbacks. Windows that wrap past midnight (start > end)
     /// are handled natively by DeviceActivity.
     private func startWallClockMonitoring(until expiry: Date) -> Bool {
-        let cal          = Calendar.current
-        let windowEnd    = expiry.addingTimeInterval(Self.relockWindowMinutes * 60)
-        let start        = cal.dateComponents([.hour, .minute, .second], from: expiry)
-        let end          = cal.dateComponents([.hour, .minute, .second], from: windowEnd)
-        let schedule     = DeviceActivitySchedule(intervalStart: start, intervalEnd: end, repeats: false)
-
-        return restartMonitoring(Activity.continuous, during: schedule, events: [:])
+        func schedule(from start: Date) -> DeviceActivitySchedule {
+            let cal = Calendar.current, end = start.addingTimeInterval(Self.relockWindowMinutes * 60)
+            return DeviceActivitySchedule(intervalStart: cal.dateComponents([.hour, .minute, .second], from: start),
+                                          intervalEnd: cal.dateComponents([.hour, .minute, .second], from: end), repeats: false)
+        }
+        // Two, because the first can come early. The extension ignores an early
+        // one, so the second is what makes sure it does lock.
+        return restartMonitoring(Activity.continuous, during: schedule(from: expiry), events: [:])
+            && restartMonitoring(Activity.backstop, during: schedule(from: LockRules.backstop(for: expiry)), events: [:])
     }
 
     /// Comfortably above DeviceActivity's 15-minute minimum interval. The
@@ -944,7 +1001,9 @@ class ScreenTimeManager: ObservableObject {
 
     /// Apps, categories or websites: any of them counts. Checking only the first
     /// two meant someone blocking just websites wasn't re-locked on launch.
-    var hasSelection: Bool {
+    var hasSelection: Bool { hasApps || !sites.isEmpty }
+    /// Something iOS can measure and shield. Sites blocked by name are neither.
+    var hasApps: Bool {
         Self.isDemo || !activitySelection.applicationTokens.isEmpty
             || !activitySelection.categoryTokens.isEmpty
             || !activitySelection.webDomainTokens.isEmpty
@@ -1062,7 +1121,7 @@ class ScreenTimeManager: ObservableObject {
         let content   = UNMutableNotificationContent()
         let mode = session?.modeID.flatMap(FocusMode.Kind.init(rawValue:)).map { FocusMode(kind: $0, minutes: 0).name }
         content.title = mode.map { "\($0) time's done" } ?? "Time's up"
-        content.body  = mode == nil ? "Your apps are locked again." : "Nice one."
+        content.body  = mode == nil ? "Your apps are locking again." : "Nice one."
         content.sound = .default
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: TimeInterval(seconds), repeats: false)
         let request  = UNNotificationRequest(identifier: "mg_timeExpired", content: content, trigger: trigger)

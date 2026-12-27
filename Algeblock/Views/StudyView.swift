@@ -121,7 +121,8 @@ struct StudyView: View {
             Text("Round \(session.round) of \(plan.rounds)").font(.headline).foregroundStyle(Ink.soft)
             Text(plan.task.isEmpty ? "Time to work" : plan.task).font(.padTitle).accessibilityAddTraits(.isHeader)
         }
-        TimeSwipe(value: Double(left) / Double(plan.work * 60), text: clock, trailing: "then \(plan.rest) off")
+        TimeSwipe(value: Double(left) / Double(plan.work * 60), text: clock, trailing: "then \(plan.rest) off",
+                  spoken: "\(StreakManager.minutes(left)) left, then \(plan.rest) minutes off")
         if session.round == 1, !plan.firstStep.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Start with").font(.headline).foregroundStyle(Ink.mark)

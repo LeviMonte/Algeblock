@@ -69,6 +69,8 @@ struct TimeSwipe: View {
     let value: Double
     let text: String
     var trailing = ""
+    /// For VoiceOver, which reads "14:25" as a time of day.
+    var spoken: String? = nil
     var height: CGFloat = 84
     @ScaledMetric(relativeTo: .largeTitle) private var grow: CGFloat = 1
 
@@ -82,7 +84,7 @@ struct TimeSwipe: View {
         }
         .frame(height: height * max(1, min(grow, 1.6)))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([text, trailing].filter { !$0.isEmpty }.joined(separator: " "))
+        .accessibilityLabel(spoken ?? [text, trailing].filter { !$0.isEmpty }.joined(separator: " "))
     }
 
     private func label(_ color: Color) -> some View {

@@ -11,7 +11,7 @@
 //
 //  Without a few rules, "gym mode" with Instagram in it would be a free pass:
 //  • You can change its apps any time, even halfway through a workout. More
-//    minutes or more days still take a day to count.
+//    minutes or more days still wait (see Strictness).
 //  • Three apps at most, and none that has its own limit.
 //  • A mode that opens something runs once a day, as many days a week as you
 //    said, and all of them together get 90 minutes a day.
@@ -148,7 +148,7 @@ final class FocusModes: ObservableObject {
             // Only a different length or number of days starts the wait over.
             let old = pending[new.id]
             let same = old.map { $0.mode.minutes == new.minutes && $0.mode.perWeek == new.perWeek } ?? false
-            pending[new.id] = Pending(mode: new, at: same ? old!.at : now().addingTimeInterval(ScreenDiet.loosenDelay))
+            pending[new.id] = Pending(mode: new, at: same ? old!.at : now().addingTimeInterval(Strictness.wait(d)))
             save()
             return .waiting
         }
@@ -176,7 +176,7 @@ final class FocusModes: ObservableObject {
     func requestAlwaysOpen(_ new: OpenList) -> ScreenDiet.ChangeResult {
         if Set(new.ids) == Set(alwaysOpen?.ids ?? []) { pendingOpen = nil; save(); return .unchanged }
         if !Set(new.ids).isSubset(of: alwaysOpen?.ids ?? []), !isFirstDay {
-            if pendingOpen?.list != new { pendingOpen = PendingList(list: new, at: now().addingTimeInterval(ScreenDiet.loosenDelay)); save() }
+            if pendingOpen?.list != new { pendingOpen = PendingList(list: new, at: now().addingTimeInterval(Strictness.wait(d))); save() }
             return .waiting
         }
         alwaysOpen = new; pendingOpen = nil; save()

@@ -546,7 +546,7 @@ extension LearningTopic {
 
     private static let algebraPages: [LearningTopic] = [
         lesson(.algebra, .basic, "Reasoning", "Seeing the shortcut", "Patterns before procedures",
-             "middle = total ÷ how many\nnth = step × n + the start",
+             "middle = total ÷ how many\nnth = step × n + what figure 0 would have",
              "Look at what's being asked before you start solving. Often you never need x at all.",
              "The question asks for an expression, a run of numbers or a later step in a pattern.",
              ["Solving for x and forgetting to answer the question that was asked.",

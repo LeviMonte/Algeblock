@@ -186,8 +186,8 @@ private struct ModeEditor: View {
             .familyActivityPicker(isPresented: $showPicker, selection: $picked)
             .onChange(of: showPicker) { _, showing in if !showing { took() } }
             .onAppear(perform: load)
-            .alert("The extra time starts tomorrow", isPresented: $waiting) { Button("OK") { dismiss() } } message: {
-                Text("Your apps are saved now. More minutes or more days wait 24 hours, and you can cancel that until then.")
+            .alert("The extra time starts in \(diet.waitWords)", isPresented: $waiting) { Button("OK") { dismiss() } } message: {
+                Text("Your apps are saved now. More minutes or more days wait, and you can cancel that until then.")
             }
         }
         .tint(Ink.mark)
@@ -230,7 +230,7 @@ struct AlwaysOpenView: View {
                     Button(modes.alwaysOpen?.ids.isEmpty ?? true ? "Choose apps" : "Change apps") { picked = current; showPicker = true }
                     if let problem { Text(problem).foregroundStyle(Ink.red) }
                 } footer: {
-                    Text("Up to \(FocusMode.maxAlwaysOpen) apps that never lock, for things like music and maps. Apps you haven't blocked are already open, so you only need this if you block a whole category. Adding one takes a day.")
+                    Text("Up to \(FocusMode.maxAlwaysOpen) apps that never lock, for things like music and maps. Apps you haven't blocked are already open, so you only need this if you block a whole category. Adding one takes \(diet.waitWords).")
                 }
                 if let p = modes.pendingOpen {
                     Section {

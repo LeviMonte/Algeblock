@@ -19,7 +19,7 @@
 //  the main limit. `target` is what you're solving for right now, and the
 //  properties named "...Today" are about it.
 //
-//  Making any of it stricter is instant. Making it looser waits a day, because
+//  Making any of it stricter is instant. Making it looser waits (see Strictness), because
 //  the moment you want to loosen it is exactly the moment not to.
 //
 
@@ -66,7 +66,7 @@ struct DietPlan: Codable, Equatable {
 
     /// What the nth earning solve of a day is worth (n starts at 0). Counted by
     /// solve, not by unlock, so taking five minutes instead of all of it is free.
-    static func solveWorth(_ n: Int) -> Double { max(0.25, 1 - 0.15 * Double(max(0, n))) }
+    static func solveWorth(_ n: Int, taper: Double = 0.15) -> Double { max(0.25, 1 - taper * Double(max(0, n))) }
 
     func isBedtime(_ date: Date, calendar: Calendar = .current) -> Bool {
         guard let b = bedtime, b.startHour != b.endHour else { return false }
@@ -168,6 +168,7 @@ final class ScreenDiet: ObservableObject {
         static let pending   = "mg_dietPending"
         static let pendingAt = "mg_dietPendingAt"
         static let days      = "mg_dietDays"
+        static let pendingStrictness = "mg_strictnessPending"
         static let unclaimed = "mg_unclaimed"
         static let limits    = "mg_appLimits"
         static let pendingLimits = "mg_appLimitsPending"
@@ -179,7 +180,56 @@ final class ScreenDiet: ObservableObject {
         static let capPendingAt = "mg_timeCapPendingAt"
     }
 
-    static let loosenDelay: TimeInterval = 24 * 3600
+    // MARK: How strict
+
+    @Published private(set) var strictness: Strictness?
+    struct PendingStrictness: Codable, Equatable { var level: Int; var at: Date }
+    @Published private(set) var pendingStrictness: PendingStrictness?
+    var level: Int { strictness?.level ?? Strictness.top }
+    /// Raising a limit always waits this long. It lasts, so it can't be cheaper
+    /// in the easy weeks.
+    static let limitDelay: TimeInterval = 24 * 3600
+    /// How long unblocking something waits right now.
+    var waitWords: String { Strictness.waitWords(level) }
+
+    /// Everyone starts easy. Does nothing once it's been set.
+    func startEasy() {
+        guard strictness == nil else { return }
+        set(Strictness(start: 0, since: calendar.startOfDay(for: now())))
+    }
+    @discardableResult
+    func requestLevel(_ new: Int) -> ChangeResult {
+        let new = min(Strictness.top, max(0, new))
+        if new >= level {
+            pendingStrictness = nil; store(pendingStrictness, Keys.pendingStrictness)
+            guard new != level else { return .unchanged }
+            set(Strictness(start: new, since: calendar.startOfDay(for: now()), climbs: strictness?.climbs ?? false))
+            return .applied
+        }
+        if pendingStrictness?.level != new {
+            pendingStrictness = PendingStrictness(level: new, at: now().addingTimeInterval(Strictness.wait(level)))
+            store(pendingStrictness, Keys.pendingStrictness)
+        }
+        return .waiting
+    }
+    /// Staying where you are is always allowed. Better than giving up.
+    func setClimbs(_ on: Bool) { set(Strictness(start: level, since: calendar.startOfDay(for: now()), climbs: on)) }
+    /// Undoes the step up that was just announced, and stays there.
+    func refuseStep() {
+        guard let s = strictness, s.stepped == true else { return }
+        set(Strictness(start: s.level - 1, since: calendar.startOfDay(for: now()), climbs: false))
+    }
+    func acceptStep() { if var s = strictness { s.stepped = nil; set(s) } }
+    private func climbIfDue() {
+        guard let s = strictness, pendingStrictness == nil else { return }
+        // Only the latest stretch counts, or coming back after three weeks away
+        // would be the day it got harder.
+        let recent = now().addingTimeInterval(-Double(Strictness.daysPerStep) * 86_400)
+        let from = key(max(s.since, recent))
+        let used = days.filter { $0.key >= from && $0.key < key(now()) && ($0.value.unlocks > 0 || $0.value.earns > 0) }.count
+        if s.isDue(at: now(), used: used) { set(Strictness(start: s.level + 1, since: calendar.startOfDay(for: now()), stepped: true)) }
+    }
+    private func set(_ s: Strictness) { strictness = s; s.save(d) }
 
     @Published private(set) var plan: DietPlan
     @Published private(set) var pendingPlan: DietPlan?
@@ -230,6 +280,8 @@ final class ScreenDiet: ObservableObject {
         appLimits     = load(Keys.limits) ?? [:]
         pendingLimits = load(Keys.pendingLimits) ?? [:]
         target        = defaults.string(forKey: Keys.target)
+        strictness    = Strictness.saved(defaults)
+        pendingStrictness = load(Keys.pendingStrictness)
         if saved == nil {
             store(plan, Keys.plan)
             defaults.set(calendar.startOfDay(for: now()), forKey: Keys.setupDay)
@@ -268,6 +320,12 @@ final class ScreenDiet: ObservableObject {
     }
 
     var allowanceToday: Int { allowance(for: target) }
+    /// The limit as it really is today. A raise that starts after you've already
+    /// unlocked something can't add to that day, so don't show it yet.
+    var limitToday: Int {
+        let real = usedToday + remainingToday
+        return real > 0 ? min(allowanceToday, real) : allowanceToday
+    }
     var usedToday: Int { used(by: target) }
     var remainingToday: Int { remaining(for: target) }
     var unclaimedSeconds: Int { unclaimed[target ?? "", default: 0] }
@@ -282,12 +340,18 @@ final class ScreenDiet: ObservableObject {
     }
     var isOvertime: Bool { overtimeLeft > 0 }
 
-    /// Two minutes to answer someone, three times a day, no problem needed. It
+    /// Two minutes to answer someone, a few times a day, no problem needed. It
     /// counts toward the limit, and once that's gone, toward overtime. Any left
-    /// over still work past the limit: six minutes a day at the very most, and
+    /// over still work past the limit: twelve minutes a day at the very most, and
     /// "I can't answer my mom" is how people end up deleting the app.
-    static let quickSeconds = 120, quickPerDay = 3
-    var quickRepliesLeft: Int { isBedtime ? 0 : max(0, Self.quickPerDay - today.quick) }
+    static let quickSeconds = 120
+    var quickRepliesLeft: Int {
+        guard !isBedtime else { return 0 }
+        let left = max(0, Strictness.quickReplies(level) - today.quick)
+        return remainingToday > 0 ? left : min(left, max(0, Self.mostOver - today.overtime) / Self.quickSeconds)
+    }
+    /// The most a day can go past its limit when quick replies are added to overtime.
+    static let mostOver = 720
 
     func aim(at app: String?) {
         target = app.flatMap { appLimits[$0] == nil ? nil : $0 }
@@ -311,6 +375,11 @@ final class ScreenDiet: ObservableObject {
         if let p = pendingPlan, let at = pendingPlanAt, at <= now() {
             plan = p; store(p, Keys.plan); clearPendingPlan()
         }
+        if let p = pendingStrictness, p.at <= now() {
+            set(Strictness(start: p.level, since: calendar.startOfDay(for: now()), climbs: strictness?.climbs ?? false))
+            pendingStrictness = nil; store(pendingStrictness, Keys.pendingStrictness)
+        }
+        climbIfDue()
         if let c = pendingCap, let at = pendingCapAt, at <= now() {
             capMinutes = c; d.set(c, forKey: Keys.cap); clearPendingCap()
         }
@@ -329,25 +398,29 @@ final class ScreenDiet: ObservableObject {
     // MARK: Earning
 
     /// What a solve worth `seconds` really adds, after today's taper, the daily
-    /// allowance and bedtime. The session cap is applied later, when it's used.
+    /// allowance and bedtime. It can pile up past "most time at once", which only
+    /// limits each unlock, or hard problems would pay no more than medium ones. Rounded up to whole
+    /// minutes, so the number on the button is the number you get.
     /// `clean` means the hardest open level, right on the first try, no nudge.
     /// It only matters in overtime.
     func award(for seconds: Int, clean: Bool = false) -> Int {
         guard seconds > 0, !isBedtime else { return 0 }
         if remainingToday == 0 {
             guard clean else { return 0 }
-            return max(0, min(Int(Double(seconds) * DietPlan.overtimeShare), overtimeLeft - unclaimedSeconds))
+            return max(0, min(wholeMinutes(Double(seconds) * Strictness.pay(level) * DietPlan.overtimeShare), overtimeLeft - unclaimedSeconds))
         }
-        let tapered = Int(Double(seconds) * DietPlan.solveWorth(today.earns))
+        let tapered = wholeMinutes(Double(seconds) * Strictness.pay(level) * DietPlan.solveWorth(today.earns, taper: Strictness.taper(level)))
         return max(0, min(tapered, remainingToday - unclaimedSeconds))
     }
+
+    private func wholeMinutes(_ seconds: Double) -> Int { Int((seconds / 60 - 0.001).rounded(.up)) * 60 }
 
     /// Adds a solve's award to the unclaimed pile and returns how much was added.
     /// Nothing unlocks until you decide you want it.
     @discardableResult
     func earn(_ seconds: Int, clean: Bool = false) -> Int {
         refresh()
-        let added = min(award(for: seconds, clean: clean), max(0, capMinutes * 60 - unclaimedSeconds))
+        let added = award(for: seconds, clean: clean)
         guard added > 0 else { return 0 }
         setUnclaimed(unclaimedSeconds + added)
         mutateToday { $0.earns += 1 }
@@ -503,7 +576,7 @@ final class ScreenDiet: ObservableObject {
 
     private func wait(_ app: String, _ limit: AppLimit?, fromShared: Bool = false) -> ChangeResult {
         if let p = pendingLimits[app], p.limit?.minutes == limit?.minutes, p.limit?.goal == limit?.goal, (p.fromShared ?? false) == fromShared { return .waiting }
-        pendingLimits[app] = PendingLimit(limit: limit, at: now().addingTimeInterval(Self.loosenDelay), fromShared: fromShared)
+        pendingLimits[app] = PendingLimit(limit: limit, at: now().addingTimeInterval(Self.limitDelay), fromShared: fromShared)
         storeLimits()
         return .waiting
     }
@@ -539,7 +612,7 @@ final class ScreenDiet: ObservableObject {
         if loosens(new) {
             // Asking again for the same thing must not restart the wait.
             if pendingPlan != new {
-                pendingPlan = new; pendingPlanAt = now().addingTimeInterval(Self.loosenDelay)
+                pendingPlan = new; pendingPlanAt = now().addingTimeInterval(Self.limitDelay)
                 store(new, Keys.pending); d.set(pendingPlanAt, forKey: Keys.pendingAt)
             }
             return .waiting
@@ -577,7 +650,7 @@ final class ScreenDiet: ObservableObject {
         guard minutes != capMinutes else { clearPendingCap(); return .unchanged }
         if minutes > capMinutes {
             if pendingCap != minutes {
-                pendingCap = minutes; pendingCapAt = now().addingTimeInterval(Self.loosenDelay)
+                pendingCap = minutes; pendingCapAt = now().addingTimeInterval(Self.limitDelay)
                 d.set(minutes, forKey: Keys.capPending); d.set(pendingCapAt, forKey: Keys.capPendingAt)
             }
             return .waiting

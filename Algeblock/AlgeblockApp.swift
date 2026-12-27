@@ -57,6 +57,7 @@ struct AlgeblockApp: App {
             diet.forgetHistory()
             modes.forgetHistory()
         }
+        diet.startEasy()
     }
 
     /// Passes on changes whose day of waiting is over.
@@ -70,6 +71,7 @@ struct AlgeblockApp: App {
             diet.setLimit("demo-a", minutes: 15, goal: 5); diet.setLimit("demo-b", minutes: 40, goal: 30)
         }
         modes.refresh()
+        screenTime.refreshSites()
         // Blocking something takes it off the always-open list, or the block would
         // quietly do nothing.
         if let list = modes.alwaysOpen, var open = try? JSONDecoder().decode(FamilyActivitySelection.self, from: list.data) {
@@ -82,7 +84,7 @@ struct AlgeblockApp: App {
         screenTime.setAlwaysOpen(modes.alwaysOpen?.data)
         // No permission can also mean the list just hasn't loaded, so don't take
         // an empty one as "everything was unblocked".
-        if screenTime.isAuthorized, screenTime.hasSelection, !ScreenTimeManager.isDemo { diet.keepLimits(for: Set(screenTime.blockedItems.map(\.id))) }
+        if screenTime.isAuthorized, screenTime.hasApps, !ScreenTimeManager.isDemo { diet.keepLimits(for: Set(screenTime.blockedItems.map(\.id))) }
     }
 
     private func finishIntro() {

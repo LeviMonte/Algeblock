@@ -10,9 +10,11 @@ Algeblock blocks the apps you pick, using Apple's Screen Time. To open one, you 
 - Pick how many minutes a day you want now, and the goal you want to reach. It gets there a little each week.
 - Give any app its own minutes and its own goal.
 - After you solve one, it asks what you need your phone for. "Just bored" is an option.
-- Making anything stricter is instant. Making it looser takes a day.
+- It starts easy and gets a step stricter after every ten days or so of real use, as far as Firm: problems pay less, there are fewer quick replies, and unblocking takes longer (an hour at first). The app tells you when it happens and you can say no. Full strictness only happens if you pick it. The daily limit is never part of it, and raising it always takes a day.
+- Block websites by name, so Safari isn't the way around.
+- Making anything stricter is instant.
 - Overtime: once your time is used up, your hardest level can still earn a little. First try only, a quarter of the usual time, 10 minutes a day at most.
-- Quick replies: two minutes to answer someone, three times a day, no problem needed. They count toward the limit.
+- Quick replies: two minutes to answer someone, three to six times a day, no problem needed. They count toward the limit.
 - Gym mode opens the few apps you picked, without using your minutes. You can change them mid-workout. Meal mode keeps everything shut.
 - Study mode runs work rounds and breaks (15/5, 25/5 or 50/10). Everything's locked while you work and open on the break.
 - Music, maps and anything else you choose can stay open all the time.

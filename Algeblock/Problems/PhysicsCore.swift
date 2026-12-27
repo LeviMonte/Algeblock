@@ -31,13 +31,13 @@ private let t_p1_weight: ProblemTemplate = T("p1.weight", "Newton's 2nd Law", "M
 private let t_p1_vat: ProblemTemplate = T("p1.vat", "Kinematics", "Acceleration is speed gained every second",
   "a = 5 m/s² literally means five more m/s, every second. Multiplying by time gives the total gained.") { g in
     let v = g.i(0, 30), a = g.nz(9), t = g.i(2, 15); let r = v + a * t; guard r >= 0 else { return nil }
-    return Q("A car moving at \(v) m/s \(a > 0 ? "speeds up" : "brakes") at \(abs(a)) m/s² for \(t) s. How fast is it going then, in m/s?", r,
+    return Q("A car \(v == 0 ? "at a stop" : "moving at \(v) m/s") \(a > 0 ? "speeds up" : "brakes") at \(abs(a)) m/s² for \(t) s. How fast is it going then, in m/s?", r,
              "How much speed changes in one second? In \(t)?", ["Change: \(abs(a))·\(t) = \(abs(a) * t) m/s", "v = \(v) \(a > 0 ? "+" : "−") \(abs(a) * t) = \(r) m/s"]) }
 
 private let t_p1_dist: ProblemTemplate = T("p1.dist", "Kinematics", "Distance is average speed times time",
   "With steady acceleration the average speed is halfway between start and end. That's where the ½ in ½at² comes from.") { g in
     let v = g.i(0, 30), a = g.i(1, 3), t = g.i(2, 24); guard a * t * t % 2 == 0 else { return nil }
-    return Q("A train passes a sign at \(v) m/s and speeds up steadily at \(a) m/s². How far past the sign is it after \(t) s, in meters?", v * t + a * t * t / 2,
+    return Q("A train \(v == 0 ? "starts from rest at a sign" : "passes a sign at \(v) m/s") and speeds up steadily at \(a) m/s². How far past the sign is it after \(t) s, in meters?", v * t + a * t * t / 2,
              "What's its speed at the end? What's its average speed?", ["End speed: \(v + a * t) m/s; average: \(Rat(2 * v + a * t, 2).s) m/s", "d = average × \(t) = \(v * t + a * t * t / 2) m"]) }
 
 private let t_p1_stop: ProblemTemplate = T("p1.stop", "Kinematics", "Double the speed, four times the stopping distance",
@@ -121,7 +121,7 @@ private let t_p2_incline: ProblemTemplate = T("p2.incline", "Work", "Height matt
   "Gravity's work depends only on vertical drop. A steep ramp and a gentle one give the same speed if they're frictionless.") { g in
     let v = g.i(1, 9), v0 = g.i(0, 8), w = v0 * v0 + 20 * v
     guard let e = isqrt(w) else { return nil }
-    return Q("A skier moving at \(v0) m/s reaches the top of a frictionless slope \(v) m high. How fast is she going at the bottom, in m/s? (g = 10)", e,
+    return Q("A skier \(v0 == 0 ? "starts from rest at the top of a frictionless slope" : "moving at \(v0) m/s reaches the top of a frictionless slope") \(v) m high. How fast is she going at the bottom, in m/s? (g = 10)", e,
              "Does the angle of the slope matter? What about her mass?", ["½v² = ½(\(v0))² + 10·\(v)", "v² = \(v0 * v0) + \(20 * v) = \(w)", "v = \(e) m/s"]) }
 
 private let t_p2_power: ProblemTemplate = T("p2.power", "Work", "Power is force times speed",
@@ -218,9 +218,9 @@ private let t_p2_qe: ProblemTemplate = T("p2.qe", "Electric Fields", "A field is
     // q in μC, m in grams: F = qE·10⁻⁶ N, a = qE·10⁻³/m
     let a = Rat(q * E, 1000 * mg)
     if up { guard a.d <= 4 else { return nil }
-        return Q("A \(mg) g bead with a charge of \(q) μC is let go in a uniform electric field of \(E) N/C. Ignore gravity. What is its acceleration, in m/s²?", a, "What force does the field put on it?", ["F = qE = \(q * E) × 10⁻⁶ N", "a = F/m = \(Rat(q * E, 1000).s)/\(mg) = \(a.s) m/s²"]) }
+        return Q("A \(mg) g bead with a charge of \(q) μC is let go in a uniform electric field of \(E) N/C. Ignore gravity. What is its acceleration, in m/s²?", a, "What force does the field put on it?", ["F = qE = \(q * E) × 10⁻⁶ N", "a = F/m = \(mg == 1 ? "" : "\(Rat(q * E, 1000).s) ÷ \(mg) = ")\(a.s) m/s²"]) }
     let v = a * Rat(t); guard v.d <= 3, a.d <= 4 else { return nil }
-    return Q("A \(mg) g bead with a charge of \(q) μC starts from rest in a uniform electric field of \(E) N/C. Ignore gravity. How fast is it moving after \(t) s, in m/s?", v, "What force does the field put on it?", ["a = qE/m = \(Rat(q * E, 1000).s)/\(mg) = \(a.s) m/s²", "v = at = \(v.s) m/s"]) }
+    return Q("A \(mg) g bead with a charge of \(q) μC starts from rest in a uniform electric field of \(E) N/C. Ignore gravity. How fast is it moving after \(t) s, in m/s?", v, "What force does the field put on it?", ["a = qE/m = \(mg == 1 ? "" : "\(Rat(q * E, 1000).s) ÷ \(mg) = ")\(a.s) m/s²", "v = at = \(v.s) m/s"]) }
 
 private let t_p2_qvb: ProblemTemplate = T("p2.qvb", "Magnetism", "The magnetic force always points sideways, so all it can do is turn things",
   "Nothing pushes along the path, so the speed can't change. The sideways push qvB is exactly what bends the path into a circle: qvB = mv²/r.") { g in
@@ -394,7 +394,7 @@ private let t_p3_cmmove: ProblemTemplate = T("p3.cmmove", "Center of Mass", "Wit
     return Q("A \(a * 5) kg person stands at one end of a \(b * 5) kg boat \(L) m long, at rest on still water. They walk to the other end. How far does the boat move, in meters? (Ignore water resistance.)", r,
              "What can't move if nothing outside pushes sideways?", ["Center of mass fixed: \(a * 5)(\(L) − d) = \(b * 5)d", "d = \(a * 5)·\(L)/\(5 * (a + b)) = \(r.s) m"]) }
 
-private let t_p3_reverse: ProblemTemplate = T("p3.reverse", "Reasoning", "Run the reasoning backward",
+private let t_p3_reverse: ProblemTemplate = T("p3.reverse", "Reasoning", "Use the whole flight's displacement, not up and down separately",
   "If you can predict the outcome from the cause, you can solve for the cause from the outcome. Same equation, different unknown.") { g in
     let t = g.i(2, 9), h = g.i(1, 60); let v = Rat(5 * t * t - h, t); guard v.d <= 2, v.n > 0 else { return nil }
     return Q("A stone is thrown straight up from a cliff \(h) m above the water and splashes down \(t) s later. How fast was it thrown, in m/s? (g = 10)", v,

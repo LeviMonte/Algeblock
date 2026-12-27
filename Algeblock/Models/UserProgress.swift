@@ -153,14 +153,12 @@ class UserProgress: ObservableObject {
         return MathLevel(rawValue: all[subject.rawValue] ?? now.rawValue) ?? now
     }
 
-    /// The level pay is worked out from. Testing into a level doesn't cut what the
-    /// one below pays until you've solved a few there. Otherwise passing a test
-    /// could leave you with one level that halved and one you can't do yet.
+    /// The level pay is worked out from. Opening a level doesn't cut what the one
+    /// below pays until you've solved a few there. Otherwise getting better meant
+    /// one level that halved and one you can't do yet.
     func payLevel(for subject: MathSubject) -> MathLevel {
         let top = highestEver(for: subject)
-        guard (tested[subject.rawValue] ?? 0) >= top.rawValue, let gate = Self.gate(for: top),
-              solved(gate.prerequisite, for: subject) < gate.required,
-              solved(top, for: subject) < Self.testLength + 3 else { return top }
+        guard let gate = Self.gate(for: top), solved(top, for: subject) < Self.testLength + 3 else { return top }
         return gate.prerequisite
     }
 

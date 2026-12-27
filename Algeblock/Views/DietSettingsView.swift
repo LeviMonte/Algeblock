@@ -24,7 +24,7 @@ struct DietSettingsView: View {
                     Stepper("Get there by \(draft.weeklyCut)% a week", value: $draft.weeklyCut, in: 0...30, step: 5)
                 } header: { Text(diet.appLimits.isEmpty ? "Every day" : "Everything else, together") } footer: { Text(forecast) }
 
-                if screenTime.hasSelection {
+                if screenTime.hasApps {
                     Section {
                         ForEach(screenTime.blockedItems) { item in
                             Button { editing = Editing(id: item.id) } label: {
@@ -51,10 +51,10 @@ struct DietSettingsView: View {
 
                 Section {
                     Toggle("Overtime", isOn: $draft.overtime)
-                } footer: { Text("Once today's limit is used, your hardest level (Advanced or Expert) can still earn a little: first try, no nudge, a quarter of the usual time, \(DietPlan.overtimeMinutes) minutes at most.") }
+                } footer: { Text("Once today's limit is used, your hardest level (Advanced or Expert) can still earn a little: first try, no nudge, a quarter of what it normally pays, \(DietPlan.overtimeMinutes) minutes at most.") }
 
                 Section {
-                    Text("Each problem you solve in a day earns a little less than the one before, down to a quarter.")
+                    Text("Each problem you solve in a day earns a little less than the one before, down to a quarter. It's always rounded up to a whole minute.")
                         .foregroundStyle(Ink.soft)
                 }
 
@@ -75,7 +75,7 @@ struct DietSettingsView: View {
             .safeAreaInset(edge: .bottom) {
                 if edited != (diet.pendingPlan ?? diet.planFromToday) {
                     VStack(spacing: 8) {
-                        Button(loosens ? "Start this tomorrow" : "Save") {
+                        Button(loosens ? "Start this in a day" : "Save") {
                             diet.request(edited)
                             dismiss()
                         }
@@ -103,7 +103,7 @@ struct DietSettingsView: View {
     }
 
     private func status(_ id: String) -> String {
-        if diet.pendingLimits[id] != nil { return "changes tomorrow" }
+        if diet.pendingLimits[id] != nil { return "changing soon" }
         return diet.appLimits[id] == nil ? "shared" : "\(diet.allowance(for: id) / 60) min"
     }
 
@@ -189,8 +189,8 @@ struct AppLimitView: View {
                 guard let l = diet.appLimits[app] else { return }
                 minutes = max(5, diet.allowance(for: app) / 60); goal = min(l.goal, minutes)
             }
-            .alert("Starts tomorrow", isPresented: $waiting) { Button("OK") { dismiss() } } message: {
-                Text("This adds minutes to your day, so it waits 24 hours. You can cancel it until then.")
+            .alert("Starts in a day", isPresented: $waiting) { Button("OK") { dismiss() } } message: {
+                Text("This adds minutes to your day, so it waits. You can cancel it until then.")
             }
         }
         .tint(Ink.mark)

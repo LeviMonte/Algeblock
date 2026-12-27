@@ -991,7 +991,7 @@ extension LearningTopic {
             ],
             commonMistakes: [
                 "Trying to solve 2^x = 12 by rewriting 12 as a power of 2: you can't. Take log: x = log(12)/log(2).",
-                "Confusing 2^x = 8 (answer x=3) with x^2 = 8 (answer x = 2√2). The position of x changes everything."
+                "Confusing 2^x = 8 (answer x=3) with x^2 = 8 (answer x = ±2√2). The position of x changes everything."
             ]
         ),
 

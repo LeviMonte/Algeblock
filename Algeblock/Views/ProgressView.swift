@@ -15,7 +15,7 @@ struct ProgressTabView: View {
     @EnvironmentObject var screenTime: ScreenTimeManager
     @EnvironmentObject var modes: FocusModes
 
-    @AppStorage("mg_selectedSubject") private var subjectRaw = MathSubject.integrals.rawValue
+    @AppStorage("mg_selectedSubject") private var subjectRaw = MathSubject.algebra.rawValue
     @State private var level: MathLevel = .basic
     @State private var mastery: [MathEngine.TopicMastery] = []
     private var subject: MathSubject { MathSubject(rawValue: subjectRaw) ?? .integrals }

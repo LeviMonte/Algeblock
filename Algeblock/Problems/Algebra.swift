@@ -194,7 +194,7 @@ private let t_a4_geo: ProblemTemplate = T("a4.geo", "Sequences", "An infinite su
 private let t_a4_geofind: ProblemTemplate = T("a4.geofind", "Sequences", "Divide two terms to cancel the starting value",
   "The unknown first term is in both. Dividing leaves only powers of the ratio.") { g in
     let r = g.nz(4), a = g.nz(9), i = g.i(2, 3), gap = g.pick([1, 3]); guard abs(r) > 1 else { return nil }; let t1 = a * ipow(r, i - 1), t2 = t1 * ipow(r, gap); guard abs(t2) <= 5000 else { return nil }
-    return Q("In a geometric sequence, term \(i) is \(m(t1)) and term \(i + gap) is \(m(t2)). Find the first term.", a, "What happens if you divide those two terms?", ["r\(gap == 1 ? "" : sup(gap)) = \(m(t2 / t1)) → r = \(m(r))", "a = \(m(t1))/(\(m(r)))\(i == 2 ? "" : sup(i - 1)) = \(m(a))"]) }
+    return Q("In a geometric sequence, term \(i) is \(m(t1)) and term \(i + gap) is \(m(t2)). Find the first term.", a, "What happens if you divide those two terms?", [gap == 1 ? "r = \(m(t2))/(\(m(t1))) = \(m(r))" : "r\(sup(gap)) = \(m(t2 / t1)) → r = \(m(r))", "a = \(m(t1))/(\(m(r)))\(i == 2 ? "" : sup(i - 1)) = \(m(a))"]) }
 
 private let t_a4_tele: ProblemTemplate = T("a4.tele", "Sequences", "Rewrite each term as a difference, and almost everything cancels",
   "1/(n(n + 1)) = 1/n − 1/(n + 1). In a long sum, each negative kills the next positive, and only the ends survive.") { g in

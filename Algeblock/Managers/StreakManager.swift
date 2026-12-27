@@ -44,8 +44,11 @@ class StreakManager: ObservableObject {
         return "\(m) min \(s) sec"
     }
 
-    /// Whole minutes, for places where seconds are noise.
-    static func minutes(_ seconds: Int) -> String {
-        seconds > 0 && seconds < 60 ? "under 1 min" : "\(seconds / 60) min"
+    /// Exactly how long. This used to drop the seconds, so 90 of them read "1 min".
+    static func minutes(_ seconds: Int) -> String { seconds == 0 ? "0 min" : format(seconds: seconds) }
+
+    /// The same, where there's only room for a few characters: "14 min" or "14:25".
+    static func short(_ seconds: Int) -> String {
+        seconds % 60 == 0 ? "\(seconds / 60) min" : String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 }

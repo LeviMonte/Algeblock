@@ -51,6 +51,14 @@ struct UnlockSession: Codable, Equatable {
 }
 
 enum LockRules {
+    /// The first whole minute after a deadline. iOS tends to start a schedule at
+    /// the top of its minute, which is up to 59 seconds before a deadline like
+    /// 12:01:25. That turned "1 min" into 35 seconds. So a second one starts here,
+    /// and anything that comes early is ignored.
+    static func backstop(for deadline: Date) -> Date {
+        Date(timeIntervalSince1970: (deadline.timeIntervalSince1970 / 60).rounded(.up) * 60)
+    }
+
     /// Launch, return to foreground, permission change: all ask this.
     static func shouldLock(session: UnlockSession?, usageLimitReached: Bool, now: Date) -> Bool {
         guard let s = session else { return true }

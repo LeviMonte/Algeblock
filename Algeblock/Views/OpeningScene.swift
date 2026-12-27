@@ -3,7 +3,8 @@
 //  Algeblock
 //
 //  How 2.0 opens. The app is locked, one problem unlocks it, and then the page
-//  gets colored in, stroke by stroke, until only the 2.0 is left.
+//  gets colored in, stroke by stroke, until only the 2.0 is left. New people see
+//  their answer there instead, since 2.0 means nothing to them.
 //
 
 import SwiftUI
@@ -141,7 +142,7 @@ struct OpeningScene: View {
     private func reveal(_ size: CGSize, _ band: CGFloat) -> some View {
         let open = stage == .open, side = (size.height - band) / 2, short = size.height < 500
         return ZStack {
-            Text("2.0")
+            Text(isUpdate ? "2.0" : "x = 2")
                 .font(.system(size: band * 0.82, weight: .black).monospacedDigit())
                 .foregroundStyle(Ink.onMark)
                 .lineLimit(1).minimumScaleFactor(0.5)

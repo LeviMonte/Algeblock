@@ -588,6 +588,16 @@ struct TestInTests {
         #expect(UserProgress().highestEver(for: .physics) == .basic)
     }
 
+    /// Five Basic solves used to open Intermediate and halve Basic at once.
+    @Test func openingALevelTheUsualWayDoesntCutPayEither() {
+        let p = fresh()
+        for _ in 0..<5 { p.recordSolve(level: .basic, subject: .algebra, firstTry: true) }
+        #expect(p.isUnlocked(.intermediate, for: .algebra) && p.payLevel(for: .algebra) == .basic)
+        for _ in 0..<5 { p.recordSolve(level: .intermediate, subject: .algebra, firstTry: true) }
+        #expect(p.payLevel(for: .algebra) == .intermediate)
+        p.resetAll()
+    }
+
     @Test func passingATestDoesntCutPayRightAway() {
         let p = fresh()
         for _ in 0..<2 {
@@ -945,7 +955,7 @@ struct ScreenDietTests {
         useUp(s)
         #expect(s.isOvertime)
         #expect(s.earn(540) == 0)                    // not a clean first try at the top level
-        #expect(s.earn(540, clean: true) == 135)     // a quarter
+        #expect(s.earn(540, clean: true) == 180)     // a quarter, rounded up
         var over = 0
         for _ in 0..<100 { let t = s.claimable; s.recordUnlock(t, reason: .planned); over += t; s.earn(540, clean: true) }
         #expect(over == 600)
@@ -967,7 +977,7 @@ struct ScreenDietTests {
         useUp(s)
         s.earn(540, clean: true); s.recordUnlock(s.claimable, reason: .planned)
         s.refund(100, app: nil)
-        #expect(s.today.overtime == 35)
+        #expect(s.today.overtime == 80)
         #expect(s.remainingToday == 0)
     }
 
@@ -1529,5 +1539,139 @@ struct MathEngineTests {
                 #expect(c.count == 4 && Set(c).count == 4 && c.contains(p.idea), "\(t.id)")
             }
         }
+    }
+}
+
+// MARK: - Easing in, honest times, websites
+
+@MainActor
+struct EasingInTests {
+    private var utc: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }
+    private func make(_ c: TestClock) -> ScreenDiet {
+        ScreenDiet(defaults: UserDefaults(suiteName: "ease.\(UUID().uuidString)")!, calendar: { utc }, now: { c.now })
+    }
+
+    private func use(_ s: ScreenDiet, _ c: TestClock, days: Int) {
+        for _ in 0..<days { s.earn(60); s.recordUnlock(60, reason: .planned); c.now += 86_400; s.refresh() }
+    }
+
+    @Test func itStartsEasyAndStepsUpOnlyWithUse() {
+        let c = TestClock(); let s = make(c)
+        #expect(s.level == Strictness.top)              // nothing saved: never looser by accident
+        s.startEasy()
+        #expect(s.level == 0 && s.quickRepliesLeft == 6 && s.waitWords == "an hour")
+        #expect(s.award(for: 180) == 540)               // three times the usual
+        c.now += 60 * 86_400; s.refresh()
+        #expect(s.level == 0)                           // two months away isn't a step
+        s.setClimbs(true)
+        use(s, c, days: 9); #expect(s.level == 0)
+        use(s, c, days: 2); #expect(s.level == 1 && s.strictness?.stepped == true)
+        s.acceptStep(); use(s, c, days: 11)
+        #expect(s.level == 2)
+        s.acceptStep(); use(s, c, days: 30)
+        #expect(s.level == 2)                           // Full never comes by itself
+    }
+
+    @Test func comingBackIsNeverTheDayItGetsHarder() {
+        let c = TestClock(); let s = make(c); s.startEasy()
+        use(s, c, days: 6)
+        c.now += 21 * 86_400
+        use(s, c, days: 3); #expect(s.level == 0)
+        use(s, c, days: 4); #expect(s.level == 1)
+    }
+
+    @Test func youCanSayNoToAStep() {
+        let c = TestClock(); let s = make(c); s.startEasy()
+        use(s, c, days: 11); #expect(s.level == 1)
+        s.refuseStep(); #expect(s.level == 0)
+        s.refuseStep(); #expect(s.level == 0)           // only the one that was offered
+        use(s, c, days: 20); #expect(s.level == 0)
+    }
+
+    @Test func stricterIsInstantAndLooserWaits() {
+        let c = TestClock(); let s = make(c); s.startEasy()
+        #expect(s.requestLevel(2) == .applied && s.level == 2)
+        #expect(s.requestLevel(0) == .waiting && s.level == 2)
+        c.now += 11 * 3600; s.refresh(); #expect(s.level == 2)
+        c.now += 3601; s.refresh(); #expect(s.level == 0)
+        // Raising the limit always takes the full day.
+        c.now += 86_400
+        var p = s.planFromToday; p.startMinutes += 60
+        #expect(s.request(p) == .waiting)
+        c.now += 23 * 3600; s.refresh(); #expect(s.plan.startMinutes != p.startMinutes)
+        c.now += 3601; s.refresh(); #expect(s.plan.startMinutes == p.startMinutes)
+    }
+
+    /// Expert paid no more than Intermediate, because both hit the cap.
+    @Test func harderProblemsStillPayMoreOnEasy() {
+        let s = make(TestClock()); s.startEasy()
+        let pays = [180, 300, 480, 720].map { s.award(for: $0) }
+        #expect(pays == pays.sorted() && Set(pays).count == 4)
+    }
+
+    /// Raised after 20 of 60 were used: it said "40 of 120".
+    @Test func aRaiseMidDayIsntShownUntilItCounts() {
+        let c = TestClock(); let s = make(c); s.startEasy()
+        c.now = utc.startOfDay(for: c.now).addingTimeInterval(3 * 86_400 + 12 * 3600)
+        var p = s.planFromToday; p.startMinutes = 120
+        s.request(p)
+        c.now += 86_400 - 60
+        s.earn(1200); s.recordUnlock(1200, reason: .planned)
+        c.now += 61; s.refresh()
+        #expect(s.plan.startMinutes == 120)
+        #expect(s.limitToday == s.usedToday + s.remainingToday && s.limitToday == 3600)
+        c.now += 86_400; s.refresh()
+        #expect(s.limitToday == 7200)
+    }
+
+    @Test func aDayNeverGoesMoreThanTwelveMinutesOver() {
+        let c = TestClock(); let s = make(c); s.startEasy()
+        while s.remainingToday > 0 { s.earn(900); s.recordUnlock(s.claimable, reason: .planned) }
+        while s.earn(900, clean: true) > 0 { s.recordUnlock(s.claimable, reason: .planned) }
+        while s.quickRepliesLeft > 0 { s.recordUnlock(120, reason: .message, quick: true) }
+        #expect(s.today.overtime <= 720 && s.today.overtime >= 600)
+    }
+
+    /// The label is worked out from the same number that goes on the clock.
+    @Test func whatYouEarnIsAlwaysWholeMinutes() {
+        for level in 0...3 {
+            let c = TestClock(); let s = make(c); s.startEasy(); s.requestLevel(level)
+            for seconds in [45, 90, 108, 135, 162, 180, 240, 300] {
+                let shown = s.award(for: seconds)
+                #expect(shown > 0 && shown % 60 == 0)
+                #expect(s.earn(seconds) == shown)
+                s.recordUnlock(shown, reason: .planned)
+            }
+        }
+    }
+
+    @Test func timesAreNeverRounded() {
+        #expect(StreakManager.minutes(35) == "35 sec")
+        #expect(StreakManager.minutes(90) == "1 min 30 sec")
+        #expect(StreakManager.minutes(300) == "5 min")
+        #expect(StreakManager.short(90) == "1:30" && StreakManager.short(60) == "1 min")
+    }
+
+    @Test func theBackstopNeverComesBeforeTheDeadline() {
+        for s in stride(from: 0.0, to: 180, by: 7.3) {
+            let d = Date(timeIntervalSince1970: 1_800_000_000 + s), b = LockRules.backstop(for: d)
+            #expect(b >= d && b.timeIntervalSince(d) < 60)
+            #expect(Int(b.timeIntervalSince1970) % 60 == 0)
+        }
+    }
+
+    @Test func siteNamesAreCleanedUp() {
+        #expect(SiteList.domain(from: " https://www.Reddit.com/r/all?x=1 ") == "reddit.com")
+        #expect(SiteList.domain(from: "m.youtube.com") == "m.youtube.com")
+        for bad in ["", "tiktok", "a..com", "hello world.com", "-x.com", "x.c"] { #expect(SiteList.domain(from: bad) == nil) }
+        #expect(SiteList.common.flatMap(\.domains).allSatisfy { SiteList.domain(from: $0) == $0 })
+    }
+
+    @Test func blockingASiteIsInstantAndUnblockingWaits() {
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(SiteList.change(from: ["a.com"], to: ["a.com", "b.com"], wait: 60, now: t).later == nil)
+        let c = SiteList.change(from: ["a.com", "b.com"], to: ["b.com", "c.com"], wait: 60, now: t)
+        #expect(Set(c.now) == ["a.com", "b.com", "c.com"])
+        #expect(c.later == .init(sites: ["b.com", "c.com"], at: t + 60))
     }
 }

@@ -69,9 +69,10 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
            let line = busy["line"] as? String, let from = busy["from"] as? Double, let until = busy["until"] as? Double,
            (from..<max(from, until)).contains(Date().timeIntervalSince1970) { return line }
         var lines: [String] = []
-        if let note = todaysNote(id, category) { lines.append(note) }
+        // No note means Algeblock hasn't been open yet today, so no replies are used.
+        lines.append(todaysNote(id, category) ?? "Just need to answer someone? Open Algeblock for a quick reply.")
         lines.append(notificationsAuthorized
-                     ? "Tap Solve a problem, then the notification that pops up."
+                     ? "Tap Solve a problem, then the notification. Or just open Algeblock."
                      : "Notifications are off, so open Algeblock from your Home Screen.")
         return lines.joined(separator: "\n")
     }

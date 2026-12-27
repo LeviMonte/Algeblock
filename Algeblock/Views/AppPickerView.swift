@@ -12,8 +12,10 @@ import Combine   // Timer.publish for the pending-change countdown
 
 struct AppPickerView: View {
     @EnvironmentObject var screenTime: ScreenTimeManager
+    @EnvironmentObject var diet: ScreenDiet
     @Environment(\.dismiss) private var dismiss
 
+    @State private var showSites        = false
     @State private var showPicker       = false
     @State private var showAuthAlert    = false
     @State private var isRequestingAuth = false
@@ -68,7 +70,21 @@ struct AppPickerView: View {
                     }
                     .foregroundStyle(.primary)
                 } footer: {
-                    Text("Adding takes effect right away. Blocking an app doesn't block its website, so add that under Websites too.")
+                    Text("Adding takes effect right away.")
+                }
+
+                Section {
+                    Button { showSites = true } label: {
+                        HStack {
+                            Image(systemName: "globe").foregroundStyle(Ink.mark)
+                            Text("Block websites")
+                            Spacer()
+                            Text(screenTime.sites.isEmpty ? "None yet" : "\(screenTime.sites.count)").foregroundStyle(Ink.soft)
+                        }
+                    }
+                    .foregroundStyle(.primary)
+                } footer: {
+                    Text("Blocking an app doesn't block its website, so without this you could just open it in Safari.")
                 }
 
                 // ── Selection summary ─────────────────────────
@@ -83,10 +99,10 @@ struct AppPickerView: View {
                                 showGatedNotice = true
                             }
                         } label: {
-                            Text("Remove all blocks")
+                            Text("Unblock all apps")
                         }
                     } footer: {
-                        Text("Removing takes a day. Adding is instant.")
+                        Text("Removing takes \(diet.waitWords). Adding is instant.")
                     }
                 }
 
@@ -131,10 +147,11 @@ struct AppPickerView: View {
             } message: {
                 Text("Allow Screen Time access first, at the top of this screen.")
             }
-            .alert("Unblocking takes a day", isPresented: $showGatedNotice) {
+            .sheet(isPresented: $showSites) { SitesView() }
+            .alert("Unblocking takes \(diet.waitWords)", isPresented: $showGatedNotice) {
                 Button("OK") {}
             } message: {
-                Text("Come back in 24 hours to confirm. You'll have three hours to do it before the request expires.")
+                Text("Come back then to confirm. You'll have 12 hours to do it before the request expires.")
             }
         }
     }
@@ -158,7 +175,7 @@ private struct PendingChangeSection: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Unblock request pending")
                             .fontWeight(.semibold)
-                        Text(proposed.summary.map { "Will leave \($0) blocked" } ?? "Will remove all blocks")
+                        Text(proposed.summary.map { "Will leave \($0) blocked" } ?? "Will unblock all apps")
                             .font(.caption).foregroundStyle(Ink.soft)
                     }
                 } icon: {

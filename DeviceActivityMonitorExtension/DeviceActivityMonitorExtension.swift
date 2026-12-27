@@ -29,6 +29,7 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     private let appGroupID = "group.com.monte.integate"
     private let store = ManagedSettingsStore()
     private let continuousActivity  = DeviceActivityName("mg_earnedTime")
+    private let backstopActivity    = DeviceActivityName("mg_earnedTime_backstop")
     private let activeUseActivity   = DeviceActivityName("mg_earnedTime_active")
     private let usageThresholdEvent = DeviceActivityEvent.Name("mg_usageThreshold")
 
@@ -56,9 +57,10 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     /// The wall-clock window opens at the moment earned time runs out.
     override func intervalDidStart(for activity: DeviceActivityName) {
         super.intervalDidStart(for: activity)
-        // This one is only ever scheduled for the deadline, so being called a
-        // little early still means it's time. There isn't a second call.
-        if activity == continuousActivity { lockIfDeadlinePassed(within: 60) }
+        // iOS often calls at the top of the minute, up to 59 seconds before the
+        // deadline. Locking then turned "1 min" into 35 seconds. An early call is
+        // ignored, and the backstop, set for the next whole minute, locks instead.
+        if activity == continuousActivity || activity == backstopActivity { lockIfDeadlinePassed() }
     }
 
     override func intervalDidEnd(for activity: DeviceActivityName) {
@@ -96,6 +98,8 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     }
 
     private func fallBackToClock(at date: Date, from old: Session) {
+        // On a whole minute, because iOS may call at the top of it.
+        let date = Date(timeIntervalSince1970: (date.timeIntervalSince1970 / 60).rounded(.up) * 60)
         var s = old
         s.deadline = date
         if let data = try? JSONEncoder().encode(s) { defaults?.set(data, forKey: "mg_session") }
@@ -116,6 +120,8 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
 
     /// Must mirror ScreenTimeManager.applyRestrictions.
     private func applyShields() {
+        let sites = defaults?.stringArray(forKey: "mg_blockedSites") ?? []
+        if !sites.isEmpty { store.webContent.blockedByFilter = .specific(Set(sites.map { WebDomain(domain: $0) })) }
         guard let data = defaults?.data(forKey: "mg_activitySelection"),
               let selection = try? JSONDecoder().decode(FamilyActivitySelection.self, from: data)
         else { return }

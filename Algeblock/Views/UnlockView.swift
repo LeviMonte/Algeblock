@@ -21,7 +21,7 @@ struct UnlockView: View {
     @EnvironmentObject var diet:       ScreenDiet
     @EnvironmentObject var modes:      FocusModes
 
-    @AppStorage("mg_selectedSubject") private var subjectRaw = MathSubject.integrals.rawValue
+    @AppStorage("mg_selectedSubject") private var subjectRaw = MathSubject.algebra.rawValue
     private var subject: MathSubject { MathSubject(rawValue: subjectRaw) ?? .integrals }
 
     /// Everything about the problem in front of you.
@@ -127,7 +127,10 @@ struct UnlockView: View {
     @ViewBuilder
     private var home: some View {
         VStack(alignment: .leading, spacing: 26) {
+            if diet.strictness?.stepped == true { StepCard() }
             ClockHeader()
+            // Always here, because the block screen sends people looking for it.
+            if canQuickReply { quickReplyButton.buttonStyle(KeyButton()) }
             if !diet.appLimits.isEmpty { limitPicker }
             if diet.claimable > 0, screenTime.session?.modeID == nil, screenTime.isAuthorized, screenTime.hasSelection { WaitingTime() }
             VStack(alignment: .leading, spacing: 14) {
@@ -169,7 +172,7 @@ struct UnlockView: View {
                     else { Image(systemName: "square.grid.2x2.fill").font(.title3).accessibilityLabel("Everything else") }
                 }
                 .frame(height: 30)
-                Text(StreakManager.minutes(left)).font(.caption.weight(.bold).monospacedDigit()).lineLimit(1)
+                Text(StreakManager.short(left)).accessibilityLabel(StreakManager.minutes(left)).font(.caption.weight(.bold).monospacedDigit()).lineLimit(1)
                 Meter(value: Double(left) / Double(all), color: on ? Ink.onMark : Ink.mark).frame(width: 46)
             }
             .foregroundStyle(on ? Ink.onMark : Ink.ink)
@@ -219,7 +222,8 @@ struct UnlockView: View {
             }
             Spacer(minLength: 0)
             if unlocked {
-                Text(now > 0 ? "+" + StreakManager.minutes(now) : "Practice")
+                Text(now > 0 ? "+" + StreakManager.short(now) : "Practice")
+                    .accessibilityLabel(now > 0 ? "Earns \(StreakManager.minutes(now))" : "Practice")
                     .font(.system(.title2, weight: .heavy).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
                 if open { Text("Finish the one you started").font(.footnote.weight(.semibold)) }
                 else if pay(subject, level) == 0 { Text("You've passed this level").font(.footnote) }
@@ -241,21 +245,22 @@ struct UnlockView: View {
     private var extras: some View {
         if screenTime.session == nil, screenTime.hasSelection, screenTime.isAuthorized {
             VStack(alignment: .leading, spacing: 12) {
-                // Side by side, unless the text is too big for that.
-                pair {
-                    if diet.quickRepliesLeft > 0 {
-                        Button(action: quickReply) { extra("arrowshape.turn.up.left.fill", "Quick reply", "2 min, \(diet.quickRepliesLeft) left") }
-                            .accessibilityHint("Unlocks for two minutes without a problem. Counts toward your limit.")
-                    }
-                    Button { showModes = true } label: { extra("dumbbell.fill", "Modes", "Gym, study, meals") }
-                }
-                .buttonStyle(KeyButton())
+                Button { showModes = true } label: { extra("dumbbell.fill", "Modes", "Gym, study, meals") }
+                    .buttonStyle(KeyButton())
                 if quickFailed {
                     Text("iOS wouldn't schedule the re-lock, so nothing was unlocked. Try again in a moment.")
                         .font(.subheadline).foregroundStyle(Ink.red)
                 }
             }
         }
+    }
+
+    private var canQuickReply: Bool {
+        diet.quickRepliesLeft > 0 && screenTime.session == nil && screenTime.hasApps && screenTime.isAuthorized
+    }
+    private var quickReplyButton: some View {
+        Button(action: quickReply) { extra("arrowshape.turn.up.left.fill", "Quick reply", "2 min, \(diet.quickRepliesLeft) left") }
+            .accessibilityHint("Unlocks for two minutes without a problem. Counts toward your limit.")
     }
 
     private func extra(_ symbol: String, _ title: String, _ line: String) -> some View {
@@ -289,7 +294,7 @@ struct UnlockView: View {
                 Text(testNote).font(.headline).foregroundStyle(Ink.red).fixedSize(horizontal: false, vertical: true)
             } else if a.testing {
                 Text(progress.testRun[a.problem.subject.rawValue] == nil
-                     ? "This is a test. Get two in a row on the first try, no nudge, and \(a.problem.level.displayName) opens."
+                     ? "This is a test, so it doesn't earn time. Get two in a row on the first try, no nudge, and \(a.problem.level.displayName) opens."
                      : "Second and last one. First try, no nudge.")
                     .font(.headline).foregroundStyle(Ink.ink).fixedSize(horizontal: false, vertical: true)
             }
@@ -467,9 +472,30 @@ extension ScreenDiet {
         let used = n == 0 ? "No unlocks yet today." : "\(n) unlock\(n == 1 ? "" : "s") today."
         func note(_ app: String?) -> String {
             let left = remaining(for: app)
-            return left > 0 ? "\(used) \(StreakManager.minutes(left)) left." : "\(used) You've used today's limit."
+            let line = left > 0 ? "\(used) \(StreakManager.minutes(left)) left." : "\(used) You've used today's limit."
+            return quickRepliesLeft > 0 ? line + "\nJust need to answer someone? Open Algeblock for a quick reply." : line
         }
         return appLimits.keys.reduce(into: ["": note(nil)]) { $0[$1] = note($1) }
+    }
+}
+
+// MARK: - One step stricter
+
+/// Says so the day it happens. It used to change without a word, which looked
+/// like a bug.
+private struct StepCard: View {
+    @EnvironmentObject var diet: ScreenDiet
+    var body: some View {
+        let l = diet.level
+        VStack(alignment: .leading, spacing: 12) {
+            Text("You're on \(Strictness.names[l]) now").font(.padHeading).accessibilityAddTraits(.isHeader)
+            Text("You've been at this a while, so it's one step stricter. Problems pay \(Strictness.pay(l).formatted())× the usual instead of \(Strictness.pay(max(0, l - 1)).formatted())×, and you get \(Strictness.quickReplies(l)) quick replies a day.")
+                .foregroundStyle(Ink.soft)
+            Button("Sounds good") { withAnimation { diet.acceptStep() } }.buttonStyle(SolidButton())
+            Button("Stay on \(Strictness.names[max(0, l - 1)])") { withAnimation { diet.refuseStep() } }.buttonStyle(LineButton())
+        }
+        .foregroundStyle(Ink.ink)
+        .card()
     }
 }
 
@@ -483,6 +509,7 @@ struct ClockHeader: View {
     @State private var showPicker = false
     @State private var picked = FamilyActivitySelection()
     @State private var problem: String?
+    @State private var choosing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -494,23 +521,26 @@ struct ClockHeader: View {
                 Button("Turn it on") { Task { await screenTime.requestAuthorization() } }.buttonStyle(SolidButton())
             } else if !screenTime.hasSelection {
                 Text("Nothing's blocked yet").font(.padTitle)
-                Text("Choose apps to block in Settings. Until then, this is just practice.").foregroundStyle(Ink.soft)
+                Text("Until you pick something, this is just practice.").foregroundStyle(Ink.soft)
+                Button("Choose apps") { choosing = true }.buttonStyle(SolidButton())
             } else if screenTime.clockIsOff {
                 done("Your clock's off.", "This phone's date or time was changed. Set it to automatic in the Settings app, and unlocking works again.")
             } else if diet.isBedtime {
                 done("Past your bedtime.", "Solving still counts, but nothing unlocks until morning.")
             } else if diet.remainingToday == 0 {
-                done(diet.target == nil ? "That's your \(diet.allowanceToday / 60) for today." : "That app's done for today.",
+                done(diet.target == nil ? "That's your \(diet.limitToday / 60) for today." : "That app's done for today.",
                      diet.isOvertime ? nil : "Anything you solve now is practice.")
                 if diet.isOvertime { overtime }
             } else {
                 title("Left to unlock today")
-                TimeSwipe(value: Double(diet.remainingToday) / Double(max(1, diet.allowanceToday)),
-                          text: StreakManager.minutes(diet.remainingToday), trailing: "of \(diet.allowanceToday / 60)")
+                TimeSwipe(value: Double(diet.remainingToday) / Double(max(1, diet.limitToday)),
+                          text: StreakManager.short(diet.remainingToday), trailing: "of \(diet.limitToday / 60)",
+                          spoken: "\(StreakManager.minutes(diet.remainingToday)) left of \(diet.limitToday / 60) min")
                 if let next { Text(next).font(.subheadline).foregroundStyle(Ink.soft) }
             }
         }
         .foregroundStyle(Ink.ink)
+        .sheet(isPresented: $choosing) { AppPickerView() }
     }
 
     private func title(_ t: String) -> some View {
@@ -540,7 +570,8 @@ struct ClockHeader: View {
         }
         TimeSwipe(value: Double(screenTime.timeRemainingSeconds) / Double(max(1, total(s))),
                   text: s.mode == .wallClock ? screenTime.formattedTimeRemaining
-                                             : "Up to \(StreakManager.minutes(screenTime.timeRemainingSeconds))")
+                                             : "Up to \(StreakManager.minutes(screenTime.timeRemainingSeconds))",
+                  spoken: "\(StreakManager.minutes(screenTime.timeRemainingSeconds)) left")
         if let mode, mode.kind == .gym { gymApps(s, mode) }
         else if let mode { Text(mode.line).foregroundStyle(Ink.soft) }
         else if s.mode == .activeUse { Text("Only counts while a blocked app is open.").foregroundStyle(Ink.soft) }
@@ -599,9 +630,9 @@ struct ClockHeader: View {
             HStack {
                 Text("Overtime").font(.padHeading)
                 Spacer()
-                Text("\(min(diet.today.overtime / 60, DietPlan.overtimeMinutes)) of \(DietPlan.overtimeMinutes) min").font(.headline).foregroundStyle(Ink.mark)
+                Text("\(StreakManager.short(min(diet.today.overtime, DietPlan.overtimeMinutes * 60))) of \(DietPlan.overtimeMinutes) min").font(.headline).foregroundStyle(Ink.mark)
             }
-            Text("If you really need more. Your hardest level only (Advanced or Expert), right on the first try, no nudge. It pays a quarter of the usual time.")
+            Text("If you really need more. Your hardest level only (Advanced or Expert), right on the first try, no nudge. It pays a quarter of what it pays now.")
                 .foregroundStyle(Ink.soft)
         }
         .card()
@@ -636,10 +667,16 @@ struct ClaimPanel: View {
     @State private var short = true
     @State private var failed = false
     @State private var pause = 20
+    @State private var pauseSet = false
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     /// Offer a short unlock whenever there's more than that to take.
-    private var full: Int { min(diet.claimable, max(0, screenTime.maxSeconds - screenTime.activeSecondsRemaining)) }
+    private var full: Int {
+        let left = screenTime.activeSecondsRemaining
+        // Never offer more than there is before bedtime.
+        let night = diet.hardStop.map { max(0, Int($0.timeIntervalSinceNow) - left) } ?? .max
+        return min(diet.claimable, max(0, screenTime.maxSeconds - left), night)
+    }
     private var amount: Int { short && full > 300 ? 300 : full }
 
     var body: some View {
@@ -671,7 +708,7 @@ struct ClaimPanel: View {
                 if full > 300, reason != nil {
                     Picker("How long", selection: $short) {
                         Text("5 min").tag(true)
-                        Text("All \(StreakManager.minutes(full))").tag(false)
+                        Text(StreakManager.minutes(full)).tag(false)
                     }
                     .pickerStyle(.segmented)
                 }
@@ -692,6 +729,7 @@ struct ClaimPanel: View {
                 }
             }
         }
+        .onAppear { if !pauseSet { pause = Strictness.pause(diet.level); pauseSet = true } }
         .onReceive(tick) { _ in if reason == .habit, pause > 0 { pause -= 1 } }
     }
 
@@ -764,10 +802,10 @@ struct SolvedView: View {
             .accessibilityFocused($atTop)
 
             VStack(alignment: .leading, spacing: 4) {
-                Heading(picked == nil ? "What made that work?" : (picked == problem.idea ? "Exactly." : "Not quite. It was this:"))
+                Heading(picked == nil ? "What made that work?" : (picked == problem.idea ? "Exactly." : picked == "" ? "It was this:" : "Not quite. It was this:"))
                 if let picked {
                     IdeaView(problem: problem)
-                    if picked != problem.idea {
+                    if picked != problem.idea, picked != "" {
                         MathText("You picked: \(picked)", size: 15, design: .default, color: Ink.soft).padding(.top, 4)
                     }
                 } else {
@@ -780,6 +818,8 @@ struct SolvedView: View {
                             }
                             .buttonStyle(KeyButton())
                         }
+                        Button("Not sure, just show me") { pick("") }
+                            .font(.headline).foregroundStyle(Ink.soft).frame(maxWidth: .infinity, minHeight: 44)
                     }
                     .padding(.top, 8)
                 }
@@ -831,7 +871,7 @@ struct MissedView: View {
     let done: () -> Void
 
     /// Long enough to read the solution, so guessing isn't the fast way through.
-    @State private var wait = 15
+    @State private var wait = Strictness.missWait(Strictness.level())
     @AccessibilityFocusState private var atTop: Bool
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -929,7 +969,7 @@ enum ThinkPrompt {
             lines = ["What is it really asking for? You may not need x itself.",
                      "Estimate first. What answer would surprise you?",
                      "Is there a way to do this without all the steps?",
-                     "What stays true no matter what the numbers are?"]
+                     "Could you plug in an easy number and check?"]
         }
         return lines[Int(ProblemScheduler.hash(p.displayPrimary) % UInt64(lines.count))]
     }
