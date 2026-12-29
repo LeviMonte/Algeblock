@@ -43,6 +43,9 @@ struct UnlockSession: Codable, Equatable {
     var isQuick = false
     /// How much of it was a quick reply, when earned time was added on top.
     var quickSeconds: Int? = nil
+    /// Which start-up of the phone it was armed in. A restart can lose the count of
+    /// how long apps were used.
+    var boot: String? = nil
 
     /// Whose limit this is being spent from.
     var app: String? { modeID == nil ? only?.first : nil }
@@ -57,6 +60,18 @@ enum LockRules {
     /// and anything that comes early is ignored.
     static func backstop(for deadline: Date) -> Date {
         Date(timeIntervalSince1970: (deadline.timeIntervalSince1970 / 60).rounded(.up) * 60)
+    }
+
+    /// How long the re-lock schedule stays open, for one that opens `lead` seconds
+    /// from now. iOS only calls when the phone is on, so a phone that died with
+    /// time on the clock and was charged an hour later missed a 20-minute window,
+    /// and nothing locked until Algeblock was opened. So it stays open for most of
+    /// a day. It has to end before the same time tomorrow comes round to now,
+    /// because the schedule only knows times of day.
+    static func relockWindow(lead: TimeInterval) -> TimeInterval {
+        let shortest: TimeInterval = 20 * 60, longest: TimeInterval = 22 * 3600
+        let untilWrap: TimeInterval = 23.5 * 3600 - max(0, lead)
+        return max(shortest, min(longest, untilWrap))
     }
 
     /// Launch, return to foreground, permission change: all ask this.

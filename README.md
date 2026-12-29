@@ -32,7 +32,7 @@ Algeblock blocks the apps you pick, using Apple's Screen Time. To open one, you 
 1. Pick apps, categories or websites to block.
 2. Open one and you'll see the block screen. Tap **Solve a problem**, then the notification.
 3. Solve it, then choose whether to unlock.
-4. When the time's up, iOS locks everything again, even if Algeblock isn't open.
+4. When the time's up, iOS locks everything again, even if Algeblock isn't open. If the phone was off when that happened, it locks once it's back on.
 
 Algeblock never learns which apps you picked. iOS only gives it anonymous tokens. See [PRIVACY.md](PRIVACY.md).
 

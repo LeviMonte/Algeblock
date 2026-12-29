@@ -29,7 +29,6 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     private let appGroupID = "group.com.monte.integate"
     private let store = ManagedSettingsStore()
     private let continuousActivity  = DeviceActivityName("mg_earnedTime")
-    private let backstopActivity    = DeviceActivityName("mg_earnedTime_backstop")
     private let activeUseActivity   = DeviceActivityName("mg_earnedTime_active")
     private let usageThresholdEvent = DeviceActivityEvent.Name("mg_usageThreshold")
 
@@ -48,6 +47,7 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
         var modeID: String?
         var isQuick: Bool
         var quickSeconds: Int?
+        var boot: String?
     }
 
     private var session: Session? {
@@ -60,18 +60,21 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
         // iOS often calls at the top of the minute, up to 59 seconds before the
         // deadline. Locking then turned "1 min" into 35 seconds. An early call is
         // ignored, and the backstop, set for the next whole minute, locks instead.
-        if activity == continuousActivity || activity == backstopActivity { lockIfDeadlinePassed() }
+        // The same goes for the standing check-ins (mg_guard_).
+        if activity != activeUseActivity { checkIn() }
     }
 
     override func intervalDidEnd(for activity: DeviceActivityName) {
         super.intervalDidEnd(for: activity)
-        lockIfDeadlinePassed()
+        checkIn()
     }
 
     /// Active use: the blocked apps have been used for the whole budget.
     override func eventDidReachThreshold(_ event: DeviceActivityEvent.Name, activity: DeviceActivityName) {
         super.eventDidReachThreshold(event, activity: activity)
-        guard activity == activeUseActivity, event == usageThresholdEvent else { return }
+        // Blocked apps were used after a re-lock was due, or during a check-in.
+        guard activity == activeUseActivity else { checkIn(); return }
+        guard event == usageThresholdEvent else { return }
         // No session on file means nothing should be open. That happens when an
         // unlock from version 1.4 is still running as the app updates.
         guard let s = session else { applyShields(); return }
@@ -90,6 +93,26 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
         notifyTimeExpired()
     }
 
+    private func checkIn() {
+        // The phone restarted partway through time that only counts while apps are
+        // open. iOS may have lost the count, so finish what's left by the clock.
+        if var s = session, s.mode == .activeUse, let armed = s.boot, let now = Self.bootID, armed != now {
+            s.boot = now
+            fallBackToClock(at: min(s.deadline, Date().addingTimeInterval(Double(s.budgetSeconds))), from: s)
+        }
+        lockIfDeadlinePassed()
+    }
+
+    /// Changes every time the phone starts. Must match AppClock.bootID.
+    private static let bootID: String? = {
+        var size = 0
+        guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 1 else { return nil }
+        var buf = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("kern.bootsessionuuid", &buf, &size, nil, 0) == 0 else { return nil }
+        let id = String(cString: buf)
+        return id.isEmpty ? nil : id
+    }()
+
     private func lockIfDeadlinePassed(within slack: TimeInterval = 5) {
         guard let s = session else { applyShields(); return }     // nothing is unlocked
         guard s.deadline.timeIntervalSinceNow <= slack else { return } // still running
@@ -106,7 +129,7 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
         let cal = Calendar.current
         let schedule = DeviceActivitySchedule(
             intervalStart: cal.dateComponents([.hour, .minute, .second], from: date),
-            intervalEnd:   cal.dateComponents([.hour, .minute, .second], from: date.addingTimeInterval(20 * 60)),
+            intervalEnd:   cal.dateComponents([.hour, .minute, .second], from: date.addingTimeInterval(16 * 3600)),   // most of a day; see LockRules.relockWindow
             repeats: false)
         do {
             try DeviceActivityCenter().startMonitoring(continuousActivity, during: schedule)

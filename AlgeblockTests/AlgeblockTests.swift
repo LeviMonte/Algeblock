@@ -1652,6 +1652,16 @@ struct EasingInTests {
         #expect(StreakManager.short(90) == "1:30" && StreakManager.short(60) == "1 min")
     }
 
+    /// The phone died with time left and came back an hour later: 20 minutes was too short.
+    @Test func theRelockWindowOutlastsADeadPhone() {
+        for lead: TimeInterval in [0, 60, 900, 5400, 21600] {
+            let w = LockRules.relockWindow(lead: lead)
+            #expect(w >= 12 * 3600)
+            // Times of day only: it can't wrap round far enough to include right now.
+            #expect(lead + w < 24 * 3600)
+        }
+    }
+
     @Test func theBackstopNeverComesBeforeTheDeadline() {
         for s in stride(from: 0.0, to: 180, by: 7.3) {
             let d = Date(timeIntervalSince1970: 1_800_000_000 + s), b = LockRules.backstop(for: d)

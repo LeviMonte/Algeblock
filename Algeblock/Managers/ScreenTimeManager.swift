@@ -62,6 +62,7 @@ class ScreenTimeManager: ObservableObject {
             remember(activitySelection)
             noteNewlyBlocked()
             if session == nil { applyRestrictions() }
+            keepGuards()
         }
     }
 
@@ -183,6 +184,8 @@ class ScreenTimeManager: ObservableObject {
         static let continuous = DeviceActivityName("mg_earnedTime")        // wall-clock safety net
         static let backstop   = DeviceActivityName("mg_earnedTime_backstop") // the whole minute after it
         static let activeUse  = DeviceActivityName("mg_earnedTime_active") // usage-threshold budget
+        /// Every three hours, every day, whether or not anything's unlocked.
+        static let guards     = (0..<8).map { DeviceActivityName("mg_guard_\($0)") }
     }
     private enum EventName {
         static let usageThreshold = DeviceActivityEvent.Name("mg_usageThreshold")
@@ -230,7 +233,7 @@ class ScreenTimeManager: ObservableObject {
                 guard let self else { return }
                 let was = self.isAuthorized
                 self.isAuthorized = Self.isDemo || status == .approved
-                if self.isAuthorized != was { self.enforce() }
+                if self.isAuthorized != was { self.enforce(); self.keepGuards() }
             }
     }
     private var authorizationWatch: AnyCancellable?
@@ -454,6 +457,7 @@ class ScreenTimeManager: ObservableObject {
         sites = now
         sharedDefaults?.set(now, forKey: "mg_blockedSites")
         enforce()
+        keepGuards()
     }
 
     private static func items(_ s: FamilyActivitySelection) -> Shields.Items {
@@ -699,6 +703,8 @@ class ScreenTimeManager: ObservableObject {
     /// Saves the session, schedules its end, then opens things. In that order.
     private func begin(_ next: UnlockSession) -> Bool {
         let before = session
+        var next = next
+        next.boot = AppClock.bootID
         save(next)
         // ⚠️ Order matters. The session is saved BEFORE any monitor is touched,
         // because stopping a monitor wakes the extension, and the extension
@@ -750,6 +756,7 @@ class ScreenTimeManager: ObservableObject {
             var again = s
             again.budgetSeconds = left
             again.armedAt = Date()
+            again.boot = AppClock.bootID
             save(again)
             timeRemainingSeconds = left
             return startActiveUseMonitoring(budgetSeconds: left)
@@ -849,7 +856,7 @@ class ScreenTimeManager: ObservableObject {
     /// unlocked" bug.
     ///
     /// The fix inverts the window: it now *begins* at `expiry` and runs for
-    /// `relockWindowMinutes`. Only the duration is subject to the 15-minute
+    /// most of a day (see LockRules.relockWindow). Only the duration is subject to the 15-minute
     /// floor — the delay before the window opens can be any length — so we
     /// re-apply shields in `intervalDidStart`, which is also delivered more
     /// reliably than `intervalDidEnd`.
@@ -860,19 +867,58 @@ class ScreenTimeManager: ObservableObject {
     /// are handled natively by DeviceActivity.
     private func startWallClockMonitoring(until expiry: Date) -> Bool {
         func schedule(from start: Date) -> DeviceActivitySchedule {
-            let cal = Calendar.current, end = start.addingTimeInterval(Self.relockWindowMinutes * 60)
+            let cal = Calendar.current, end = start.addingTimeInterval(LockRules.relockWindow(lead: start.timeIntervalSinceNow))
             return DeviceActivitySchedule(intervalStart: cal.dateComponents([.hour, .minute, .second], from: start),
                                           intervalEnd: cal.dateComponents([.hour, .minute, .second], from: end), repeats: false)
         }
         // Two, because the first can come early. The extension ignores an early
         // one, so the second is what makes sure it does lock.
         return restartMonitoring(Activity.continuous, during: schedule(from: expiry), events: [:])
-            && restartMonitoring(Activity.backstop, during: schedule(from: LockRules.backstop(for: expiry)), events: [:])
+            && restartMonitoring(Activity.backstop, during: schedule(from: LockRules.backstop(for: expiry)), events: usedEvents([1, 2, 5, 10, 30]))
     }
 
-    /// Comfortably above DeviceActivity's 15-minute minimum interval. The
-    /// window only has to stay open long enough for iOS to deliver
-    /// `intervalDidStart`; a new grant replaces the schedule outright.
+    /// Calls the extension once blocked apps have been used this many minutes since
+    /// a schedule opened. If a lock was missed, using the apps is what catches it.
+    private func usedEvents(_ minutes: [Int]) -> [DeviceActivityEvent.Name: DeviceActivityEvent] {
+        // An event with nothing in it would count everything on the phone.
+        guard hasApps, !Self.isDemo else { return [:] }
+        let s = activitySelection
+        return Dictionary(uniqueKeysWithValues: minutes.map {
+            (DeviceActivityEvent.Name("mg_used_\($0)"),
+             DeviceActivityEvent(applications: s.applicationTokens, categories: s.categoryTokens, webDomains: s.webDomainTokens,
+                                 threshold: DateComponents(minute: $0)))
+        })
+    }
+
+    /// Standing check-ins, so locking never hangs on a single timer. Each one makes
+    /// the extension look at the saved session, and lock unless time is really left.
+    private func keepGuards() {
+        guard !Self.isDemo else { return }
+        let running = Set(deviceActivityCenter.activities), d = UserDefaults.standard, key = "mg_guardsFor"
+        guard isAuthorized, hasSelection else {
+            // Permission can read as missing for a moment at launch, so only an
+            // empty list takes them down.
+            if !hasSelection {
+                let old = Activity.guards.filter(running.contains)
+                if !old.isEmpty { deviceActivityCenter.stopMonitoring(old) }
+                d.removeObject(forKey: key)
+            }
+            return
+        }
+        let what = "1 " + blockedItems.map(\.id).sorted().joined(separator: ",")
+        guard d.string(forKey: key) != what || !Activity.guards.allSatisfy(running.contains) else { return }
+        var ok = true
+        for (i, name) in Activity.guards.enumerated() {
+            let schedule = DeviceActivitySchedule(intervalStart: DateComponents(hour: i * 3, minute: 0),
+                                                  intervalEnd: DateComponents(hour: i * 3 + 2, minute: 59), repeats: true)
+            do { try deviceActivityCenter.startMonitoring(name, during: schedule, events: usedEvents([1, 5, 15, 30, 60])) }
+            catch { ok = false; print("guard \(i) failed: \(error)") }
+        }
+        // Tried again next time if any didn't take.
+        if ok { d.set(what, forKey: key) } else { d.removeObject(forKey: key) }
+    }
+
+    /// Comfortably above DeviceActivity's 15-minute minimum interval.
     private static let relockWindowMinutes: TimeInterval = 20
 
     /// Active-use mode: monitors real usage of the selected apps/categories
@@ -997,6 +1043,7 @@ class ScreenTimeManager: ObservableObject {
     private func resume() {
         enforce()
         if session != nil, !arm(replacing: false) { endSession() }
+        keepGuards()
     }
 
     /// Apps, categories or websites: any of them counts. Checking only the first
@@ -1053,6 +1100,7 @@ class ScreenTimeManager: ObservableObject {
         expirePendingChange()
         loadSession()   // the extension may have shortened it while we were away
         enforce()
+        keepGuards()
         // The countdown doesn't tick while suspended, so refresh it on return.
         if let s = session, s.mode == .wallClock {
             timeRemainingSeconds = activeSecondsRemaining
