@@ -2,11 +2,7 @@
 //  ShieldConfigurationExtension.swift
 //  ShieldConfigExtension
 //
-//  Customizes the iOS block screen that appears when a user taps a restricted app.
-//
-//  REQUIRES in Xcode (this extension target):
-//    Linked Frameworks: ManagedSettingsUI, ManagedSettings
-//    Signing & Capabilities → App Groups → group.com.monte.integate
+//  Draws the block screen. The target needs the App Groups capability.
 //
 
 import ManagedSettings
@@ -60,7 +56,7 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
 
     // MARK: - Helpers
 
-    /// ⚠️ Tapping "Solve a problem" cannot launch Algeblock; no extension API
+    /// Tapping "Solve a problem" cannot launch Algeblock; no extension API
     /// allows it. ShieldActionExtension sends a tappable notification instead.
     /// When notifications are off, say how to get there by hand.
     private func subtitle(_ id: String?, _ category: String?) -> String {

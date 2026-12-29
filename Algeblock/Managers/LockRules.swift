@@ -2,23 +2,13 @@
 //  LockRules.swift
 //  Algeblock
 //
-//  One place that answers "should the apps be locked right now?"
+//  Decides whether the apps should be locked right now. The app and the monitor
+//  extension both ask here.
 //
-//  ── The bug this exists for ─────────────────────────────────────────
-//  Opening Algeblock with time left could lock everything. There were three
-//  separate ways it happened, because each caller decided for itself:
-//
-//  1. Launch re-read Screen Time permission 0.4 s in and, if it had just become
-//     "approved", re-applied every shield without checking for a live session.
-//  2. In "only count down while using apps" mode, launch restarted the usage
-//     monitor. Stopping a monitor can make iOS call the extension's
-//     intervalDidEnd, which took that as "time's up" and locked everything.
-//  3. Flipping the timer-mode switch mid-session made the next launch look for
-//     the wrong kind of session, find none, and lock.
-//
-//  Now a running session is a stored fact with a deadline, and a session that
-//  hasn't reached its deadline can only be ended by you or by a usage limit
-//  that could really have been reached.
+//  A running session is saved with a deadline. Before the deadline, only you or a
+//  usage limit that could really have been reached can end it. That matters because
+//  opening the app, changing the timer mode, or iOS stopping a monitor can all look
+//  like "time's up".
 //
 
 import Foundation
@@ -88,11 +78,8 @@ enum LockRules {
     }
 
     /// Most time that could be left in an active-use session, assuming the apps
-    /// were in use the entire time since it was armed.
-    ///
-    /// ⚠️ Used when the monitor has to be re-armed. The old code re-armed with the
-    /// full original budget, so force-quitting and reopening Algeblock refilled
-    /// the clock, as many times as you liked.
+    /// were in use the whole time since it was armed. Re-arming with the full
+    /// budget would refill the clock on every relaunch.
     static func budgetLeft(_ s: UnlockSession, now: Date) -> Int {
         max(0, s.budgetSeconds - max(0, Int(now.timeIntervalSince(s.armedAt))))
     }

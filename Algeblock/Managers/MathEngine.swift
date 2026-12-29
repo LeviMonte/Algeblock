@@ -7,9 +7,7 @@ import Foundation
 
 // MARK: - Time of Day
 
-// Note: this used to also scale difficulty up/down by time of day, but that
-// made difficulty feel random and inconsistent. Difficulty is purely
-// level-based; TimeOfDay only drives the optional clock label.
+// Only used for the clock label. Difficulty depends on the level alone.
 enum TimeOfDay {
     case morning    // 6–11am
     case afternoon  // 11am–6pm
@@ -21,8 +19,7 @@ enum TimeOfDay {
         at(hour: Calendar.current.component(.hour, from: Date()))
     }
 
-    /// ⚠️ Late night used to be `22..<26`. Hours stop at 23, so midnight to 2am
-    /// fell through to "You should be asleep".
+    /// Hours stop at 23, so late night is two ranges.
     static func at(hour h: Int) -> TimeOfDay {
         switch h {
         case 6..<11:        return .morning
@@ -48,7 +45,7 @@ enum TimeOfDay {
 
 /// A problem that has been handed out but not finished.
 ///
-/// ⚠️ Saved to disk, along with what it has already cost. Before this, tapping
+/// Saved to disk, along with what it has already cost. Before this, tapping
 /// Back and starting again drew a new problem, so you could re-roll for an easy
 /// one, peek at a hint and leave, or walk out on a Double-or-Nothing bet, all for free.
 struct OpenProblem: Codable, Equatable {

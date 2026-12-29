@@ -134,7 +134,7 @@ struct TopicDetailView: View {
 
     // MARK: Practice
 
-    /// ⚠️ These are taken out of circulation when shown. Before, the Learn tab
+    /// These are taken out of circulation when shown. Before, the Learn tab
     /// displayed the answers to the very problems the Solve tab paid for.
     private var tryIt: some View {
         VStack(alignment: .leading, spacing: 12) {

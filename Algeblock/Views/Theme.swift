@@ -2,14 +2,11 @@
 //  Theme.swift
 //  Algeblock
 //
-//  The look: notes at night. A dark page, plain words, and one highlighter.
+//  Colors, type and buttons.
 //
-//  Rules, so it stays that way:
-//  • The highlighter marks the one thing that matters on a screen: the time you
-//    have left, the question being asked, the button to press.
-//  • Red means wrong or out of time. Nothing else is colored.
-//  • Things you press look pressable: they have an edge, and they go down.
-//  • Math is set in the serif. Interface text is not.
+//  The highlighter marks the one thing that matters on a screen. Red means wrong or
+//  out of time. Buttons have an edge and press down. Math is set in the serif and
+//  interface text isn't.
 //
 
 import SwiftUI

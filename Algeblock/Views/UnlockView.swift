@@ -481,8 +481,7 @@ extension ScreenDiet {
 
 // MARK: - One step stricter
 
-/// Says so the day it happens. It used to change without a word, which looked
-/// like a bug.
+/// Shown the day it changes.
 private struct StepCard: View {
     @EnvironmentObject var diet: ScreenDiet
     var body: some View {

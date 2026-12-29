@@ -2,28 +2,13 @@
 //  AccountabilityView.swift
 //  Algeblock
 //
-//  Optional setup guide for handing the iOS Screen Time passcode to a friend.
+//  A guide to giving a friend the Screen Time passcode.
 //
-//  ── Why this exists ──────────────────────────────────────────────────
-//  Algeblock requests FamilyControls authorization with `.individual`, which means
-//  the same person being restricted is the person who can lift the restriction.
-//  Without further protection, the escape hatches are trivial:
+//  Without one, you can turn off Algeblock's permission or delete the app, and no
+//  API can prevent that. iOS asks for the passcode before either.
 //
-//    • Settings → Screen Time → Apps with Screen Time Access → revoke Algeblock
-//    • Delete Algeblock (deleting the app tears down its ManagedSettingsStore)
-//
-//  Neither can be blocked from inside the app — no API allows it. What *can*
-//  block them is iOS's own Screen Time passcode, held by somebody else. Once a
-//  passcode is set, both of the above require it.
-//
-//  This is deliberately a guide, not an implementation: there is no public API to
-//  set, read, or verify a Screen Time passcode. Everything here is instructions
-//  plus a locally-stored note of who holds it. The app cannot confirm the user
-//  actually did it, and doesn't pretend to.
-//
-//  ⚠️ Honest limits, stated in the UI too: a full device erase clears the
-//  passcode, and the partner can always just tell them. This is friction, not a
-//  vault.
+//  Apps can't set or check the passcode, so this is only instructions and a note of
+//  who has it.
 //
 
 import SwiftUI
@@ -38,7 +23,7 @@ struct AccountabilityView: View {
     var body: some View {
         NavigationStack {
             List {
-                // ── Intro ─────────────────────────────────────
+                // Intro
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
                         Label("Optional", systemImage: "person.2.fill")
@@ -57,7 +42,7 @@ struct AccountabilityView: View {
                     .padding(.vertical, 4)
                 }
 
-                // ── Steps ─────────────────────────────────────
+                // Steps
                 Section("Setup") {
                     StepRow(number: 1, title: "Pick your partner") {
                         Text("A friend, roommate, or family member who'll be reachable, and who won't just read it out the first time you ask.")
@@ -97,9 +82,7 @@ struct AccountabilityView: View {
 
                 Section {
                     Button {
-                        // No public deep link to the Screen Time pane exists, so
-                        // this opens Algeblock's own Settings page — one back-tap
-                        // from the Settings root.
+                        // There's no link to the Screen Time page, so open Algeblock's own settings.
                         if let url = URL(string: UIApplication.openSettingsURLString) {
                             UIApplication.shared.open(url)
                         }
@@ -110,7 +93,7 @@ struct AccountabilityView: View {
                     Text("iOS doesn't allow apps to link straight to Screen Time, so you'll need to navigate there yourself.")
                 }
 
-                // ── Record ────────────────────────────────────
+                // Record
                 Section {
                     Toggle(isOn: $setupDone) {
                         Label("A partner holds my passcode", systemImage: "checkmark.shield")
@@ -131,7 +114,7 @@ struct AccountabilityView: View {
                     Text("Just a reminder for yourself. Algeblock has no way to verify a passcode is set, so this doesn't unlock or change anything in the app.")
                 }
 
-                // ── Limits ────────────────────────────────────
+                // Limits
                 Section("What this doesn't do") {
                     LimitRow(text: "Erasing the device clears the passcode. Drastic, but possible.")
                     LimitRow(text: "Your partner can always just tell you the code.")

@@ -21,11 +21,8 @@ struct AppPickerView: View {
     @State private var isRequestingAuth = false
     @State private var showGatedNotice  = false
 
-    /// ⚠️ The picker writes continuously to whatever binding it's given, so it
-    /// must NOT be bound to `screenTime.activitySelection` directly — that was
-    /// how the block list could be emptied instantly. It edits this local draft,
-    /// and the result is submitted to `requestSelectionChange` on dismissal,
-    /// where removals get held behind the cooldown.
+    /// A draft. The picker saves every tap, so it can't edit the real list. Changes
+    /// go through `requestSelectionChange` when it closes.
     @State private var draft = FamilyActivitySelection()
 
     var hasSelection:     Bool   { screenTime.hasSelection }
@@ -34,7 +31,7 @@ struct AppPickerView: View {
         NavigationStack {
             List {
 
-                // ── Auth warning ──────────────────────────────
+                // Auth warning
                 if !screenTime.isAuthorized {
                     Section {
                         Text("Algeblock needs Screen Time permission before it can block anything.")
@@ -50,7 +47,7 @@ struct AppPickerView: View {
                     }
                 }
 
-                // ── Picker button ─────────────────────────────
+                // Picker button
                 Section {
                     Button {
                         if screenTime.isAuthorized {
@@ -87,14 +84,13 @@ struct AppPickerView: View {
                     Text("Blocking an app doesn't block its website, so without this you could just open it in Safari.")
                 }
 
-                // ── Selection summary ─────────────────────────
+                // Selection summary
                 if let summary = screenTime.activitySelection.summary {
                     Section("Currently blocking") { Text(summary) }
 
                     Section {
                         Button(role: .destructive) {
-                            // Routed through the gate like any other removal —
-                            // this used to wipe every shield instantly.
+                            // Waits like any other removal.
                             if screenTime.requestSelectionChange(FamilyActivitySelection()) == .gated {
                                 showGatedNotice = true
                             }
@@ -106,12 +102,12 @@ struct AppPickerView: View {
                     }
                 }
 
-                // ── Pending unblock request ───────────────────
+                // Pending unblock request
                 if screenTime.pendingChange != nil {
                     PendingChangeSection()
                 }
 
-                // ── How it works ──────────────────────────────
+                // How it works
                 Section("How it works") {
                     VStack(alignment: .leading, spacing: 8) {
                         InfoRow(icon: "hand.tap.fill", color: Ink.mark,
@@ -135,8 +131,7 @@ struct AppPickerView: View {
             }
             .familyActivityPicker(isPresented: $showPicker, selection: $draft)
             .onChange(of: showPicker) { _, isShowing in
-                // Picker dismissed — submit the draft for gating. (Seeding
-                // happens in the button action, before presentation.)
+                // The picker closed, so submit the draft.
                 guard !isShowing else { return }
                 if screenTime.requestSelectionChange(draft) == .gated {
                     showGatedNotice = true
@@ -163,8 +158,7 @@ struct AppPickerView: View {
 private struct PendingChangeSection: View {
     @EnvironmentObject var screenTime: ScreenTimeManager
 
-    /// Drives the countdown label. A 1 Hz tick is fine — this view only exists
-    /// while a request is pending and the user is looking at this screen.
+    /// Updates the countdown once a second.
     @State private var now = Date()
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 

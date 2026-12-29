@@ -1,25 +1,25 @@
-# Algeblock Privacy Policy
+# Algeblock privacy policy
 
-**Last updated: December 2026**
+Last updated December 29, 2026
 
-## Data collection
+Algeblock doesn't collect any data. There are no accounts, ads, analytics or tracking, and the app has no server to send anything to.
 
-Algeblock doesn't collect, send or share any personal data. Your progress, limits, goals, modes, blocked websites, history and settings are stored only on your device and are never sent to a server.
+## What stays on your phone
 
-The app's privacy manifest (`PrivacyInfo.xcprivacy`) declares no tracking and no collected data. The one "required reason" API it uses is UserDefaults, to save your own settings and to share your blocked-app selection with Algeblock's own extensions through a private App Group.
+Your progress, limits, goals, blocked websites and settings are saved on your device. Deleting the app deletes them.
 
-## Screen Time data
+## Screen Time
 
-Algeblock uses Apple's Family Controls, Managed Settings and Device Activity to block the apps you choose. Apple keeps the identity of those apps hidden from Algeblock. It receives anonymous tokens, and those tokens never leave your device. iOS gives an app's name to the block screen so it can say which app is locked. That name is never saved or sent. Websites you block by name are saved only on your device.
+Algeblock blocks apps with Apple's Screen Time tools. When you pick apps to block, iOS gives Algeblock anonymous tokens instead of names. Those tokens never leave your phone.
 
-If you turn on "Only count time while a blocked app is open", iOS measures the use and tells Algeblock only that the time ran out.
+When you open a blocked app, iOS gives its name to the block screen so the screen can show it. The name isn't saved or sent anywhere.
 
-## Third parties
+If you turn on "Only count time while a blocked app is open", iOS does the counting and only tells Algeblock when the time is up.
 
-Algeblock has no analytics, ads or tracking.
+## If you email me
 
-If you use "Report a problem", your Mail app opens with a message you can read and edit before sending.
+"Report a problem" opens a draft in your mail app. You can read and change it before you send it. If you do, I'll have your email address and whatever you wrote, and I'll only use them to help you.
 
 ## Contact
 
-Questions? Email levimonte18@gmail.com or open an issue on this GitHub page.
+Levi Monte, levimonte18@gmail.com

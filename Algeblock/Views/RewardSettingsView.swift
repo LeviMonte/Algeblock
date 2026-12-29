@@ -2,12 +2,7 @@
 //  RewardSettingsView.swift
 //  Algeblock
 //
-//  Editor for per-subject, per-difficulty time rewards, plus the partner lock.
-//
-//  The intended use: skew the table so easy work is worth little and genuinely
-//  hard work is worth a lot, then hand the password to a friend so you can't
-//  flatten it again the next time you'd rather do twenty basic algebra problems
-//  than one hard integral.
+//  Edits how much time each subject and level pays, and the partner lock.
 //
 
 import SwiftUI
@@ -141,9 +136,7 @@ struct RewardSettingsView: View {
                         Text("Password held by \(rewards.partnerHint)")
                             .font(.caption).foregroundStyle(Ink.soft)
                     }
-                    // Inline rather than a second .alert — stacking two alert
-                    // modifiers on one view is unreliable in SwiftUI, and the
-                    // failure would have been swallowed silently.
+                    // Shown inline because two alerts on one view don't work reliably.
                     if unlockError {
                         Label("Incorrect password", systemImage: "xmark.circle.fill")
                             .font(.caption.weight(.semibold))

@@ -2,25 +2,17 @@
 //  ScreenDiet.swift
 //  Algeblock
 //
-//  The part that actually lowers screen time.
+//  Daily limits, and how they shrink.
 //
-//  Solving used to be able to buy unlimited time, so getting good at problems
-//  meant getting MORE screen time. Four rules fix that:
+//  - Your daily limit drops a little every week until it reaches your goal.
+//  - Each solve in a day pays less than the one before.
+//  - After bedtime, if you set one, solving counts but unlocks nothing.
+//  - Overtime pays a quarter as much: hardest level, first try, 10 minutes a day.
 //
-//  • A daily allowance on unlocked time that shrinks every week until it
-//    reaches the goal you set.
-//  • Each solve in a day earns less than the one before, so the tenth pickup of
-//    the day isn't as cheap as the first.
-//  • An optional bedtime, when solving still counts but unlocks nothing.
-//  • Overtime, for days that really do need more: hardest level only, clean
-//    first tries only, a quarter of the pay, ten minutes a day at most.
+//  Any app can have its own limit and goal. The rest share the main one. `target`
+//  is what you're solving for now, and the "...Today" properties are about it.
 //
-//  Any app can have a limit and goal of its own. Everything without one shares
-//  the main limit. `target` is what you're solving for right now, and the
-//  properties named "...Today" are about it.
-//
-//  Making any of it stricter is instant. Making it looser waits (see Strictness), because
-//  the moment you want to loosen it is exactly the moment not to.
+//  Making anything stricter is instant. Loosening waits (see Strictness).
 //
 
 import Foundation
@@ -146,9 +138,8 @@ final class ScreenDiet: ObservableObject {
         var quick    = 0        // quick replies used
         var apps: [String: Int] = [:]       // `unlocked`, for apps with their own limit
         var appsOver: [String: Int] = [:]   // `overtime`, the same way
-        /// The most ordinary time the whole day can hold, fixed at the first
-        /// unlock. 0 until then. Giving an app its own limit after using up the
-        /// shared one used to hand out a second day's worth.
+        /// The most ordinary time the whole day can hold, fixed at the first unlock.
+        /// 0 until then. Stops a new app limit from adding a second day's worth.
         var cap      = 0
 
         init() {}

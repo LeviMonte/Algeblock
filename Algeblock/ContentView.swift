@@ -177,8 +177,7 @@ struct SettingsView: View {
 }
 
 extension FamilyActivitySelection {
-    /// "3 apps, 1 category, 2 websites", or nil when empty. Websites used to be
-    /// left out, so blocking only sites read as "No apps blocked yet".
+    /// "3 apps, 1 category, 2 websites", or nil when empty.
     var summary: String? {
         func part(_ n: Int, _ one: String, _ many: String) -> String? { n == 0 ? nil : "\(n) \(n == 1 ? one : many)" }
         let parts = [part(applicationTokens.count, "app", "apps"),

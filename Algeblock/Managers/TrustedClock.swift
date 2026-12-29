@@ -2,13 +2,11 @@
 //  TrustedClock.swift
 //  Algeblock
 //
-//  Every limit in the app depends on what time it is, and the Settings app will
-//  happily tell you it's tomorrow. This compares the clock with how long the
-//  phone has actually been running. If the two disagree, it believes the phone.
+//  Catches the phone's clock being changed to get around a limit, by comparing it
+//  with how long the phone has been running.
 //
-//  Honest limits: a restart resets the running time, so changing the date and
-//  then restarting isn't caught. And while Algeblock is closed, iOS re-locks
-//  apps by the ordinary clock.
+//  A restart resets the running time, so changing the date and then restarting
+//  isn't caught. While Algeblock is closed, iOS locks by the ordinary clock.
 //
 
 import Foundation
@@ -33,7 +31,7 @@ struct TrustedClock: Codable, Equatable {
         lastTrusted = device; lastUptime = uptime; self.zoneID = zoneID; self.bootID = bootID
     }
 
-    /// ⚠️ A shorter uptime isn't the only sign of a restart. If the phone dies at
+    /// A shorter uptime isn't the only sign of a restart. If the phone dies at
     /// noon and is next opened after running longer than it had by then, uptime
     /// has gone up, and the hours it was off looked like someone had moved the
     /// clock. The app then ran hours behind for a day.

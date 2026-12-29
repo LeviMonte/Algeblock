@@ -2,18 +2,13 @@
 //  ScreenTimeManager.swift
 //  Algeblock
 //
-//  Real FamilyControls implementation.
-//  Shields selected apps via ManagedSettingsStore — no honor system needed.
-//  When a shielded app is tapped, the custom shield appears (ShieldConfigurationExtension)
-//  and the user taps "Open Algeblock →" which signals via App Group UserDefaults.
-//  On launch Algeblock detects that signal and prompts the user to solve.
+//  Blocks the chosen apps with Family Controls and opens them again for a while
+//  when time is earned. The block screen itself is ShieldConfigExtension. Its
+//  button leaves a note in the App Group, which is read here when the app opens.
 //
-//  REQUIRES in Xcode (main target):
-//    Signing & Capabilities → + Capability → Family Controls
-//    Signing & Capabilities → + Capability → App Groups  →  group.com.monte.integate
-//    (use YOUR actual bundle ID prefix — just keep "group." at the front)
+//  The target needs the Family Controls and App Groups capabilities.
 //
-//  ── Two timer modes ──────────────────────────────────────────────────
+//  Two timer modes
 //  • Wall clock (default): time runs from the moment you unlock.
 //  • Active use: time only runs while a blocked app is open. iOS measures this
 //    and calls DeviceActivityMonitorExtension; a 6-hour backstop covers the case
@@ -48,14 +43,8 @@ class ScreenTimeManager: ObservableObject {
 
     @Published var isAuthorized:     Bool = false
 
-    /// The selection currently being *enforced*.
-    ///
-    /// ⚠️ Deliberately `private(set)`. This used to be freely writable and was
-    /// bound straight into `.familyActivityPicker`, which meant the entire
-    /// product could be switched off in two taps (Settings → Manage Blocked
-    /// Apps → Remove All Blocks) — less effort than solving one problem. All
-    /// changes now go through `requestSelectionChange(_:)`, which lets additions
-    /// through instantly but makes *removals* pass a cooldown or a solve quota.
+    /// What's blocked right now. Only `requestSelectionChange(_:)` changes it, so
+    /// adding is instant and removing has to wait.
     @Published private(set) var activitySelection: FamilyActivitySelection = FamilyActivitySelection() {
         didSet {
             saveSelection()
@@ -80,15 +69,12 @@ class ScreenTimeManager: ObservableObject {
     /// A study round is on, so nothing can be unlocked. Set by `follow`.
     private(set) var isStudying = false
 
-    /// True only for the remainder of the app session that follows tapping
-    /// "Open Algeblock →" on a shield. Must NOT leak into later, unrelated
-    /// app opens — see checkPendingUnlockSignal().
+    /// True after coming here from the block screen, until the app is next opened.
     @Published var pendingUnlockActive: Bool = false
     /// Which blocked app they came from, if any.
     @Published var pendingApp: String?
 
-    /// Whether the user has granted notification permission. The shield→app
-    /// handoff depends on it entirely (see refreshNotificationStatus).
+    /// Whether notifications are allowed. The block screen needs them to open the app.
     @Published var notificationsEnabled: Bool = true
 
     /// User-facing setting: OFF = classic wall-clock countdown from the moment
@@ -105,7 +91,7 @@ class ScreenTimeManager: ObservableObject {
     private let store = ManagedSettingsStore()
     private let deviceActivityCenter = DeviceActivityCenter()
 
-    /// ⚠️ Change this to match your actual Bundle ID prefix
+    /// Has to match the App Groups capability on every target.
     let appGroupID = "group.com.monte.integate"
 
     private var sharedDefaults: UserDefaults? { UserDefaults(suiteName: appGroupID) }
@@ -137,8 +123,7 @@ class ScreenTimeManager: ObservableObject {
         static let activeUseBudgetSeconds = "mg_activeUseBudgetSeconds"
         static let activeUseArmedAt       = "mg_activeUseArmedAt"
         static let activeUseSafetyNetDate = "mg_activeUseSafetyNetDate"
-        /// Shared (app-group) flag — written by DeviceActivityMonitorExtension
-        /// when an active-use budget is fully consumed.
+        /// Written by the monitor extension when active-use time runs out.
         static let activeUseExpiredFlag = "mg_activeUseExpired"
         static let pendingChange        = "mg_pendingSelectionChange"
         /// Shared (app-group) mirror of notification authorization, so
@@ -152,7 +137,7 @@ class ScreenTimeManager: ObservableObject {
     /// How long you have to confirm a removal once its wait is over. The wait
     /// itself depends on how strict things are; see Strictness.
     ///
-    /// ⚠️ This was 15 minutes, or any three solved problems, which made switching
+    /// This was 15 minutes, or any three solved problems, which made switching
     /// the app off cheaper than earning ten minutes with it. And a request never
     /// expired, so filing one once left a permanent off switch.
     static let confirmWindow:  TimeInterval = 12 * 3600
@@ -223,9 +208,6 @@ class ScreenTimeManager: ObservableObject {
 
     /// Permission can read as "not decided" for a moment after a cold launch,
     /// so watch it instead of asking once.
-    ///
-    /// ⚠️ This used to re-apply shields 0.4 s after launch with no check for time
-    /// left, so opening Algeblock mid-unlock locked everything.
     private func watchAuthorization() {
         authorizationWatch = AuthorizationCenter.shared.$authorizationStatus
             .receive(on: DispatchQueue.main)
@@ -252,12 +234,7 @@ class ScreenTimeManager: ObservableObject {
 
     // MARK: - Requesting Block List Changes
 
-    /// The single entry point for changing what's blocked.
-    ///
-    /// Adding apps/categories is always allowed instantly — it only ever makes
-    /// the user's situation stricter, so there's nothing to protect against.
-    /// Removing them is what needs friction, otherwise the block list is
-    /// decorative.
+    /// Asks to change what's blocked. Adding happens now. Removing waits.
     @discardableResult
     func requestSelectionChange(_ proposed: FamilyActivitySelection) -> SelectionChangeOutcome {
         let currentApps = activitySelection.applicationTokens
@@ -274,8 +251,7 @@ class ScreenTimeManager: ObservableObject {
                       && proposed.webDomainTokens  == currentWebs
             guard !isNoOp else { return .unchanged }
 
-            // Purely additive. Any pending removal is now stale — dropping it is
-            // always the stricter choice, so it's safe to do silently.
+            // Only additions, so any removal that was waiting is dropped.
             clearPendingChange()
             activitySelection = proposed
             return .appliedImmediately
@@ -292,17 +268,14 @@ class ScreenTimeManager: ObservableObject {
 
         guard let data = try? JSONEncoder().encode(proposed) else { return .unchanged }
 
-        // Anything added in the same visit starts now. It used to wait a day
-        // along with the removal.
+        // Anything added in the same visit starts now. Only the removal waits.
         var both = activitySelection
         both.applicationTokens.formUnion(proposed.applicationTokens)
         both.categoryTokens.formUnion(proposed.categoryTokens)
         both.webDomainTokens.formUnion(proposed.webDomainTokens)
         if Self.items(both) != Self.items(activitySelection) { activitySelection = both }
 
-        // Re-requesting the exact same removal must NOT restart the clock —
-        // otherwise reopening the picker repeatedly would reset progress, and
-        // re-requesting a *different* removal shouldn't inherit elapsed time.
+        // Asking for the same removal again keeps its clock. A different one starts over.
         if let existing = pendingChange, existing.proposedData == data {
             return .gated
         }
@@ -342,10 +315,8 @@ class ScreenTimeManager: ObservableObject {
               let proposed = pendingChange?.proposed else { return false }
 
         clearPendingChange()
-        // The didSet on activitySelection re-applies shields, but only when NOT
-        // unlocked — which is exactly right. Calling applyRestrictions() here
-        // unconditionally would re-shield everything in the middle of an active
-        // unlock the user had already paid for.
+        // Setting activitySelection locks again only if nothing is unlocked, so this
+        // doesn't cut off time that was already earned.
         activitySelection = proposed
         return true
     }
@@ -381,9 +352,8 @@ class ScreenTimeManager: ObservableObject {
     /// clock back can't stretch an unlock.
     private var clockNow: Date { max(Date(), AppClock.shared.now) }
 
-    /// The phone's clock has been moved. Nothing can be unlocked until it's put
-    /// right: an unlock that starts at a made-up time ends at one too, so "15
-    /// minutes" with the date set to tomorrow used to last until tomorrow.
+    /// The phone's clock has been changed. Nothing can be unlocked until it's right,
+    /// since an unlock with a made-up start also has a made-up end.
     var clockIsOff: Bool { abs(Date().timeIntervalSince(AppClock.shared.now)) > TrustedClock.tolerance }
 
     func enforce() {
@@ -468,7 +438,7 @@ class ScreenTimeManager: ObservableObject {
 
     /// iOS never tells us which app a token is, only that it's the same one as
     /// before. This turns a token into a short name we can save next to a limit.
-    /// ⚠️ ShieldActionExtension has a copy.
+    /// ShieldActionExtension has a copy.
     static func id<T: Encodable & Hashable>(of token: T) -> String {
         if let known = ids[AnyHashable(token)] { return known }
         let made = makeID(token)
@@ -512,7 +482,7 @@ class ScreenTimeManager: ObservableObject {
         for i in blockedItems { since[i.id] = old.map { $0[i.id] ?? now } ?? .distantPast }
         d.set(since, forKey: Keys.blockedSince)
     }
-    /// ⚠️ An app can be blocked through its category and then added by name. That
+    /// An app can be blocked through its category and then added by name. That
     /// isn't new, and iOS won't say which category an app is in. So nothing counts
     /// as new while a category from an earlier day is blocked.
     func isNewlyBlocked(_ id: String) -> Bool {
@@ -579,20 +549,16 @@ class ScreenTimeManager: ObservableObject {
         return s.mode == .wallClock && s.modeID == nil && s.app == app
     }
 
-    /// Lifts the shields for `seconds` and returns how many were **actually**
-    /// added. `maxSeconds` is a hard ceiling on what can be on the clock at once
-    /// and `hardStop` is bedtime, so this can be less than asked for, or zero.
-    /// Zero also means the re-lock couldn't be scheduled, and nothing was unlocked.
+    /// Opens the apps for `seconds` and returns how many were really added.
+    /// `maxSeconds` caps what's on the clock and `hardStop` is bedtime, so it can be
+    /// less than asked for. Zero means nothing was unlocked.
     @discardableResult
     /// `app` opens just that one; nil opens everything except `stillLocked`.
     func grantTime(seconds: Int, hardStop: Date? = nil, app: String? = nil, stillLocked: [String] = [], quick: Bool = false) -> Int {
         guard seconds > 0, canAddTime(for: app) else { return 0 }
 
-        // A running session keeps its own timer mode until it ends. Reading the
-        // Settings switch here is how flipping it mid-session used to lose track
-        // of the session entirely.
-        // Active use needs something to measure. With nothing selected there's no
-        // usage event to arm and nothing would ever re-lock, so use the wall clock.
+        // A running session keeps its timer mode until it ends. With no apps selected
+        // there's no usage to measure, so use the wall clock.
         let mode = session?.mode ?? (activeUseOnlyMode && hasApps ? .activeUse : .wallClock)
         let now = Date(), remaining = activeSecondsRemaining
         let untilStop = hardStop.map { max(0, Int($0.timeIntervalSince(now))) } ?? .max
@@ -706,7 +672,7 @@ class ScreenTimeManager: ObservableObject {
         var next = next
         next.boot = AppClock.bootID
         save(next)
-        // ⚠️ Order matters. The session is saved BEFORE any monitor is touched,
+        // Order matters. The session is saved BEFORE any monitor is touched,
         // because stopping a monitor wakes the extension, and the extension
         // decides whether to lock by reading the session. And shields lift only
         // once the re-lock is scheduled: an unlock nothing can end is worse than
@@ -779,17 +745,8 @@ class ScreenTimeManager: ObservableObject {
 
     // MARK: - Pending Unlock (signalled by ShieldActionExtension)
 
-    /// Reads the one-shot signal ShieldActionExtension writes when "Open
-    /// Algeblock →" is tapped on a shield, and immediately consumes
-    /// (clears) the persisted flag.
-    ///
-    /// This used to be a plain computed property read directly off
-    /// UserDefaults, which meant the "App locked — solve to unlock" banner
-    /// kept showing on *every* future app open — even ones completely
-    /// unrelated to a shield tap — because nothing ever cleared the flag
-    /// except actually solving. Now the persisted flag is consumed the
-    /// moment it's observed, and `pendingUnlockActive` (in-memory only)
-    /// carries it for the rest of *this* session.
+    /// Reads the note the block screen leaves when "Solve a problem" is tapped, and
+    /// clears it so it only counts for this visit.
     private func checkPendingUnlockSignal() {
         guard sharedDefaults?.bool(forKey: Keys.pendingUnlock) == true else { return }
         pendingUnlockActive = true
@@ -807,10 +764,7 @@ class ScreenTimeManager: ObservableObject {
 
     private func startCountdown(until expiry: Date) {
         cancelCountdownTimer()
-        // ⚠️ `.common` run-loop mode, not the default. A timer in default mode
-        // is starved while a scroll view is tracking a drag, so the banner froze
-        // — and looked like the clock had stopped or reset — whenever the user
-        // scrolled the Unlock tab.
+        // `.common`, so the countdown keeps moving while a list is scrolling.
         let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             guard let self else { return }
             DispatchQueue.main.async {
@@ -842,29 +796,14 @@ class ScreenTimeManager: ObservableObject {
 
     // MARK: - DeviceActivity Monitoring
 
-    /// Continuous mode's re-lock mechanism: the ONLY thing that reliably
-    /// re-shields apps once earned time runs out, since the in-app countdown
-    /// Timer is suspended the moment the user leaves Algeblock.
+    /// Schedules the re-lock for wall-clock time. The app's own timer stops when you
+    /// leave, so this is what actually locks things.
     ///
-    /// ⚠️ This used to schedule `intervalStart: now → intervalEnd: expiry`, so
-    /// the window's *duration* equalled the earned time — and rewards can be as
-    /// short as 30 s (UnlockView.handleSuccess) with a user-selectable cap as
-    /// low as 5 min. DeviceActivity enforces a **15-minute minimum interval**:
-    /// anything shorter either throws from startMonitoring or is accepted and
-    /// then never delivers intervalDidEnd. The result was that no re-lock ever
-    /// happened outside the app — the exact "time expires but apps stay
-    /// unlocked" bug.
+    /// DeviceActivity ignores windows shorter than 15 minutes, and rewards can be
+    /// 30 seconds. So the window starts when time runs out instead of ending then,
+    /// and the extension locks in `intervalDidStart`. See LockRules.relockWindow.
     ///
-    /// The fix inverts the window: it now *begins* at `expiry` and runs for
-    /// most of a day (see LockRules.relockWindow). Only the duration is subject to the 15-minute
-    /// floor — the delay before the window opens can be any length — so we
-    /// re-apply shields in `intervalDidStart`, which is also delivered more
-    /// reliably than `intervalDidEnd`.
-    ///
-    /// Both components are time-of-day only and of identical granularity;
-    /// mixing date+time for the start with time-only for the end is a known
-    /// way to lose callbacks. Windows that wrap past midnight (start > end)
-    /// are handled natively by DeviceActivity.
+    /// Both ends are time of day only. Mixing in a date can lose the callback.
     private func startWallClockMonitoring(until expiry: Date) -> Bool {
         func schedule(from start: Date) -> DeviceActivitySchedule {
             let cal = Calendar.current, end = start.addingTimeInterval(LockRules.relockWindow(lead: start.timeIntervalSinceNow))
@@ -938,10 +877,8 @@ class ScreenTimeManager: ObservableObject {
         // the wall-clock backstop is already armed either way.
         guard !(apps.isEmpty && cats.isEmpty && webs.isEmpty) else { return false }
 
-        // ⚠️ Usage thresholds are evaluated at minute granularity. A
-        // DateComponents(second:) threshold below 60 s — entirely possible here,
-        // since rewards floor at 30 s — never fires, so the budget silently
-        // never expires. Round up to whole minutes (minimum 1).
+        // iOS checks usage by the minute, and a threshold under 60 seconds never fires.
+        // Round up.
         let thresholdMinutes = max(1, Int(ceil(Double(budgetSeconds) / 60.0)))
         let event = DeviceActivityEvent(
             applications: apps,
@@ -950,19 +887,9 @@ class ScreenTimeManager: ObservableObject {
             threshold: DateComponents(minute: thresholdMinutes)
         )
 
-        // The monitoring window runs from now until the wall-clock backstop,
-        // so the usage monitor and the backstop expire together instead of
-        // telling two different stories.
-        //
-        // ⚠️ This used to end at 23:59:59 "because a new grant restarts the
-        // monitor anyway". It doesn't hold: if the budget was never fully spent
-        // before midnight, the interval simply ended, monitoring stopped, and
-        // nothing ever re-applied the shields — apps stayed open indefinitely.
-        // The extension now also treats the end of this interval as expiry.
-        //
-        // Windows longer than a day aren't expressible in time-of-day
-        // components, but the backstop is only hours long, so start > end
-        // (a valid overnight schedule) is the worst case.
+        // Runs from now to the wall-clock backstop, past midnight if it has to. The
+        // extension treats the end of it as time's up. It's only a few hours long, so
+        // time of day is enough.
         let now   = Date()
         let cal   = Calendar.current
         let minWindow = Self.relockWindowMinutes * 60
@@ -981,13 +908,9 @@ class ScreenTimeManager: ObservableObject {
         )
     }
 
-    /// Starts (or replaces) monitoring for `name`.
-    ///
-    /// ⚠️ Unconditionally calling `stopMonitoring` immediately before
-    /// `startMonitoring` for the same activity name, in the same run loop, is a
-    /// known way to have the *new* monitor silently dropped. So we only stop
-    /// when that name is actually being monitored, and if the start still fails
-    /// we stop and retry once.
+    /// Starts or replaces monitoring for `name`. Stopping and starting the same name
+    /// back to back can lose the new monitor, so only stop one that's running, and
+    /// retry once if the start fails.
     private func restartMonitoring(_ name: DeviceActivityName,
                                    during schedule: DeviceActivitySchedule,
                                    events: [DeviceActivityEvent.Name: DeviceActivityEvent]) -> Bool {
@@ -1141,12 +1064,8 @@ class ScreenTimeManager: ObservableObject {
         }
     }
 
-    /// The unlock flow leans on notifications as its only bridge from the shield
-    /// back into Algeblock: ShieldActionExtension can't launch the app, so it
-    /// fires a tappable notification instead. With notifications denied, tapping
-    /// "Open Algeblock →" just closes the shield and strands the user on the home
-    /// screen with no explanation. Track the status so both the shield copy and
-    /// Settings can tell them what to do.
+    /// The block screen can't open an app, so it sends a notification to tap. If
+    /// those are off, the block screen and Settings both need to say so.
     func refreshNotificationStatus() {
         notificationCenter.getNotificationSettings { [weak self] settings in
             let granted = settings.authorizationStatus == .authorized
@@ -1154,8 +1073,7 @@ class ScreenTimeManager: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.notificationsEnabled = granted
-                // Mirror into the app group — ShieldConfigurationExtension runs in
-                // its own process and can't query UNUserNotificationCenter for us.
+                // The block screen runs in its own process and can't check this itself.
                 self.sharedDefaults?.set(granted, forKey: Keys.notificationsAuthorized)
             }
         }
@@ -1163,8 +1081,7 @@ class ScreenTimeManager: ObservableObject {
 
     private func scheduleExpiryNotification(in seconds: Int) {
         notificationCenter.removePendingNotificationRequests(withIdentifiers: ["mg_timeExpired"])
-        // UNTimeIntervalNotificationTrigger rejects a non-positive interval and
-        // throws — which used to take the whole grant down with it.
+        // The trigger throws if the interval isn't positive.
         guard seconds > 0, session?.modeID != FocusMode.Kind.study.rawValue else { return }     // `follow` does those
         let content   = UNMutableNotificationContent()
         let mode = session?.modeID.flatMap(FocusMode.Kind.init(rawValue:)).map { FocusMode(kind: $0, minutes: 0).name }

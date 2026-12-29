@@ -1,47 +1,55 @@
+<img src="Algeblock/Assets.xcassets/AppIcon.appiconset/MathLogo.png" width="96" alt="Algeblock icon">
+
 # Algeblock
 
-**Solve first. Then decide if you still want your phone.**
+An iPhone app that locks the apps you pick until you solve a math problem.
 
-Algeblock blocks the apps you pick, using Apple's Screen Time. To open one, you solve a math or physics problem. The point isn't to earn as much time as you can. It's to need less of it every week, and to get better at the math on the way.
+You choose what to block. When you open one of those apps, you get a problem instead. Solve it and you earn a few minutes, and then it asks whether you still want them. The goal is less screen time and better math, so the daily limit shrinks over time and the problems get harder.
 
-## What it does
-
-**Less screen time**
-- Pick how many minutes a day you want now, and the goal you want to reach. It gets there a little each week.
-- Give any app its own minutes and its own goal.
-- After you solve one, it asks what you need your phone for. "Just bored" is an option.
-- It starts easy and gets a step stricter after every ten days or so of real use, as far as Firm: problems pay less, there are fewer quick replies, and unblocking takes longer (an hour at first). The app tells you when it happens and you can say no. Full strictness only happens if you pick it. The daily limit is never part of it, and raising it always takes a day.
-- Block websites by name, so Safari isn't the way around.
-- Making anything stricter is instant.
-- Overtime: once your time is used up, your hardest level can still earn a little. First try only, a quarter of the usual time, 10 minutes a day at most.
-- Quick replies: two minutes to answer someone, three to six times a day, no problem needed. They count toward the limit.
-- Gym mode opens the few apps you picked, without using your minutes. You can change them mid-workout. Meal mode keeps everything shut.
-- Study mode runs work rounds and breaks (15/5, 25/5 or 50/10). Everything's locked while you work and open on the break.
-- Music, maps and anything else you choose can stay open all the time.
-
-**Better at math**
-- 200,000 problems of 349 kinds: algebra, SAT math, derivatives, integrals and physics, up to AP Physics C, multivariable calculus and differential equations. All of them can be done without a calculator.
-- A Learn page for every kind of problem in the bank, 152 pages in all, with a worked example for each kind. A test fails if any kind is left out.
-- You never get the same problem twice.
-- It doesn't tell you which method to use. After you solve it, you'll see what made it work.
-- Kinds you miss come back later with different numbers.
-- Four levels per subject. Work your way up, or get two in a row right to test in.
-
-## How blocking works
+## How it works
 
 1. Pick apps, categories or websites to block.
-2. Open one and you'll see the block screen. Tap **Solve a problem**, then the notification.
-3. Solve it, then choose whether to unlock.
-4. When the time's up, iOS locks everything again, even if Algeblock isn't open. If the phone was off when that happened, it locks once it's back on.
+2. Open one and the block screen comes up. Tap **Solve a problem**, then the notification.
+3. Solve it and decide whether to unlock.
+4. When your minutes run out, everything locks again, even if Algeblock is closed.
 
-Algeblock never learns which apps you picked. iOS only gives it anonymous tokens. See [PRIVACY.md](PRIVACY.md).
+You set a daily limit and a goal, and the limit moves toward the goal a little each week. Single apps can have their own limits. The first couple of weeks are easy on purpose: problems pay more and mistakes are quick to undo. After that it gets stricter in small steps, and you can turn a step down.
 
-## For developers
+Some days you need your phone, so there are a few ways around the lock:
 
-Open `Algeblock.xcodeproj` in Xcode 26 or later. The deployment target is iOS 26. Family Controls needs Apple's approval for distribution.
+- **Quick reply** opens your apps for two minutes to answer someone.
+- **Study** locks everything while you work and opens it all on breaks.
+- **Gym** opens up to three apps you chose.
+- **Meal** keeps everything shut.
 
-Problems come from templates in `Algeblock/Problems`. `ProblemBank.bin` holds the list of seeds that were checked, 10,000 for each subject and level. If you edit a template, run the tools in `Tools/ProblemBank` to rebuild and re-check it.
+## The math
 
-## Contact
+There are 200,000 problems across algebra, SAT math, derivatives, integrals and physics. They run from one-step equations to AP Physics C, multivariable calculus and differential equations, and none of them need a calculator. You won't see the same one twice.
 
-Found a wrong answer or a bug? Email Levimonte18@gmail.com or open an issue here.
+The app doesn't say which method a problem needs. You work that out, and afterward it shows you why the method fits. Problems you miss come back later with different numbers. If you're stuck on a topic, the Learn tab has worked examples for all 349 kinds of problem.
+
+## Building it
+
+You need Xcode 26 and an iPhone on iOS 26. Open `Algeblock.xcodeproj` and set your own team and bundle ID. Blocking only works on a real device, because the simulator doesn't have Screen Time. To distribute it, you also have to request the Family Controls entitlement from Apple.
+
+| Folder | What's in it |
+|---|---|
+| `Algeblock` | The app |
+| `Algeblock/Problems` | Templates that generate the problems |
+| `ShieldConfigExtension` | Draws the block screen |
+| `ShieldActionExtension` | Handles its buttons |
+| `DeviceActivityMonitorExtension` | Locks everything when time runs out |
+| `Tools/ProblemBank` | Rebuilds the problem bank and checks every answer |
+
+Two things to know before changing the blocking code. iOS never tells the app which apps you picked, it only hands over anonymous tokens. And the timer that locks things again can fire early, or not at all if the phone was off, so `LockRules.swift` and the monitor extension check the saved session and keep backups.
+
+The answer checker in `Tools/ProblemBank` reads each problem's text and solves it a second way, usually numerically, instead of trusting the template that wrote it.
+
+## Help and privacy
+
+- [Get help or report a bug](SUPPORT.md)
+- [Privacy policy](PRIVACY.md): nothing leaves your phone
+
+This code is here to read and learn from. If you'd like to use some of it, email me first.
+
+Levi Monte, levimonte18@gmail.com

@@ -2,12 +2,9 @@
 //  LearnPages.swift
 //  Algeblock
 //
-//  The Learn pages added in 1.5, so that every topic in the problem bank has one.
-//
-//  These hold only what's true of the whole topic. The idea, the reason and a
-//  worked example for each kind of problem come from the problem templates
-//  themselves (see `LearningTopic.kinds`), so a page can't disagree with the
-//  problems it's about.
+//  Learn pages for topics that LearningContent doesn't cover. They only hold what's
+//  true of the whole topic. The examples come from the problem templates (see
+//  `LearningTopic.kinds`).
 //
 
 import SwiftUI

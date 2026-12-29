@@ -2,18 +2,12 @@
 //  ShieldActionExtension.swift
 //  ShieldActionExtension
 //
-//  Handles button taps on the shield screen.
+//  Handles the buttons on the block screen.
 //
-//  When the user taps "Solve a problem":
-//    1. Writes mg_pendingUnlock = true into the shared App Group UserDefaults.
-//    2. Returns .close to dismiss the shield.
-//    3. The user is returned to the home screen and taps the Algeblock icon.
-//    4. Algeblock consumes the signal on launch/foreground (checkPendingUnlockSignal)
-//       and shows a solve banner for the rest of that session only.
+//  "Solve a problem" leaves a note in the App Group, sends a notification that opens
+//  Algeblock, and closes the app you were opening.
 //
-//  REQUIRES in Xcode (this extension target):
-//    Linked Framework: ManagedSettings
-//    Signing & Capabilities → App Groups → group.com.monte.integate
+//  The target needs the App Groups capability.
 //
 
 import ManagedSettings
@@ -23,7 +17,7 @@ import CryptoKit
 
 class ShieldActionExtension: ShieldActionDelegate {
 
-    // ⚠️ Must match ScreenTimeManager.appGroupID and the extension's App Group capability
+    // Must match ScreenTimeManager.appGroupID and the extension's App Group capability
     private let appGroupID = "group.com.monte.integate"
 
     // MARK: - Application tokens

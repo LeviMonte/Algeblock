@@ -35,12 +35,7 @@ class UserProgress: ObservableObject {
         didSet { UserDefaults.standard.set(totalFirstTryCorrect, forKey: Keys.totalFirstTryCorrect) }
     }
 
-    /// Problems *attempted* to a conclusion — solved or failed.
-    ///
-    /// ⚠️ This is the denominator for the first-try rate. It used to be
-    /// `totalSolved`, which only ever counted problems the user got right, so a
-    /// failed problem was invisible to the statistic: solve one first-try, then
-    /// fail twenty, and the Progress tab still read "100% First-Try Rate".
+    /// Problems finished, right or wrong. First-try rate divides by this.
     @Published var totalAttempted: Int {
         didSet { UserDefaults.standard.set(totalAttempted, forKey: Keys.totalAttempted) }
     }
@@ -65,10 +60,8 @@ class UserProgress: ObservableObject {
         return Calendar.current.isDateInToday(last)
     }
 
-    /// The day streak as it stands now.
-    ///
-    /// ⚠️ `dailyStreakDays` only changes when something is solved, so after a week
-    /// off, Progress still showed the old streak as if it were alive.
+    /// The day streak as of today. `dailyStreakDays` only changes when something is
+    /// solved, so it can be out of date.
     var currentDayStreak: Int {
         guard let last = lastSolveDate else { return 0 }
         let cal = Calendar.current
@@ -89,18 +82,13 @@ class UserProgress: ObservableObject {
         didSet { UserDefaults.standard.set(firstTryPerSubject, forKey: Keys.firstTryPerSubject) }
     }
 
-    /// Per-subject attempts — the per-subject denominator, same reasoning as
-    /// `totalAttempted`.
+    /// Attempts per subject.
     @Published var attemptedPerSubject: [String: Int] {
         didSet { UserDefaults.standard.set(attemptedPerSubject, forKey: Keys.attemptedPerSubject) }
     }
 
-    /// Per-subject **per-difficulty** solve counts, keyed "<subject>|<levelRawValue>".
-    ///
-    /// This is what gates progression now. The old model counted *total* solves in
-    /// a subject, which meant ~30 Basic integrals unlocked everything up to Expert
-    /// — you could reach the top of the ladder without ever solving a hard problem.
-    /// Unlocking a level now requires solves **at the level immediately below it**.
+    /// Solves per subject and level, keyed "<subject>|<levelRawValue>". Levels open
+    /// based on these.
     @Published private var solvedPerSubjectLevel: [String: Int] {
         didSet { UserDefaults.standard.set(solvedPerSubjectLevel, forKey: Keys.solvedPerSubjectLevel) }
     }
@@ -111,8 +99,7 @@ class UserProgress: ObservableObject {
     static let xpForAdvanced     = 120
     static let xpForExpert       = 200
 
-    /// Solves required **at the previous level, in the same subject** to unlock
-    /// each level. Deliberately increasing: the ladder should get steeper.
+    /// Solves needed at the level below, in the same subject, to open each level.
     private static let basicSolvesForIntermediate    = 5    // 5 Basic        → Intermediate
     private static let intermediateSolvesForAdvanced = 8    // 8 Intermediate → Advanced
     private static let advancedSolvesForExpert       = 10   // 10 Advanced    → Expert
@@ -135,9 +122,7 @@ class UserProgress: ObservableObject {
         solvedPerSubjectLevel[Self.key(subject, level), default: 0]
     }
 
-    /// A level is unlocked when its prerequisite level has enough solves **in
-    /// this subject**. Derived rather than stored, so it can never drift out of
-    /// sync with the solve counts the way a cached unlock list could.
+    /// Open when the level below has enough solves in this subject.
     func isUnlocked(_ level: MathLevel, for subject: MathSubject) -> Bool {
         guard let gate = Self.gate(for: level) else { return true }   // Basic
         return solved(gate.prerequisite, for: subject) >= gate.required
@@ -195,16 +180,13 @@ class UserProgress: ObservableObject {
         return true
     }
 
-    /// How many more solves **at the prerequisite level** are needed to unlock
-    /// `level` in this subject.
+    /// Solves still needed at the level below to open `level`.
     func solvesToUnlock(_ level: MathLevel, for subject: MathSubject) -> Int {
         guard let gate = Self.gate(for: level) else { return 0 }
         return max(0, gate.required - solved(gate.prerequisite, for: subject))
     }
 
-    /// Human-readable requirement, e.g. "8 more Intermediate solves".
-    /// The old UI just said "~N solves to unlock" without saying *which* solves,
-    /// which is the whole point of the new rule.
+    /// For example, "8 more Intermediate solves".
     func unlockRequirementText(_ level: MathLevel, for subject: MathSubject) -> String {
         guard let gate = Self.gate(for: level) else { return "" }
         let n = solvesToUnlock(level, for: subject)
@@ -228,12 +210,7 @@ class UserProgress: ObservableObject {
         return result
     }
 
-    /// True only when Expert is genuinely unlocked somewhere.
-    ///
-    /// The Progress card used to show "Max Level Reached!" purely off XP, so a
-    /// user could hit 200 XP grinding Basic problems and be told they were maxed
-    /// while every Expert tier was still padlocked on the same screen. XP rank
-    /// and difficulty unlocks are two different axes; this is the unlock one.
+    /// True when Expert is open in at least one subject. XP rank is separate.
     var hasUnlockedExpertAnywhere: Bool {
         MathSubject.allCases.contains { isUnlocked(.expert, for: $0) }
     }
@@ -262,9 +239,7 @@ class UserProgress: ObservableObject {
         return min(Double(xp - base) / Double(range), 1.0)
     }
 
-    /// Share of attempted problems solved correctly on the first try.
-    /// `nil` when nothing has been attempted yet — the UI shows "—" rather than
-    /// inventing a 0% or 100% for a user who hasn't answered anything.
+    /// Share of problems solved first try, or nil before the first one.
     var firstTryAccuracy: Double? {
         guard totalAttempted > 0 else { return nil }
         return Double(totalFirstTryCorrect) / Double(totalAttempted)
@@ -298,12 +273,8 @@ class UserProgress: ObservableObject {
         seedAttemptCountsIfNeeded()
     }
 
-    /// One-time migration off the old total-solves unlock model.
-    ///
-    /// Unlocks are now *derived* from per-level solve counts, and no per-level
-    /// history was ever recorded, so there is nothing to convert — the old
-    /// cached unlock list is simply dropped. Everyone re-earns the ladder under
-    /// the new rule. XP, streaks and totals are untouched.
+    /// Drops the saved unlock list from old versions. Levels are worked out from solve
+    /// counts now.
     private func migrateToPerLevelGatingIfNeeded() {
         let d = UserDefaults.standard
         guard !d.bool(forKey: Keys.perLevelGatingMigrated) else { return }
@@ -311,12 +282,7 @@ class UserProgress: ObservableObject {
         d.set(true, forKey: Keys.perLevelGatingMigrated)
     }
 
-    /// Attempts weren't recorded before this build, so existing users have no
-    /// history to convert. Seeding the attempt counts from the solve counts is
-    /// the best available lower bound: the rate reads exactly as it did before,
-    /// and every failure from here on pulls it down honestly. Without this the
-    /// denominator would start at zero and the stat would read "—" for someone
-    /// with hundreds of solves.
+    /// Old versions didn't record attempts, so start from the solve counts.
     private func seedAttemptCountsIfNeeded() {
         let d = UserDefaults.standard
         guard !d.bool(forKey: Keys.attemptSeedMigrated) else { return }
@@ -364,13 +330,8 @@ class UserProgress: ObservableObject {
         checkGlobalLevelUp()
     }
 
-    /// Global XP rank — the badge on the Progress screen. Independent of which
-    /// difficulties are unlocked (that's per-subject and solve-gated).
-    ///
-    /// ⚠️ Written as a loop, not an else-if chain. The chain could only ever
-    /// advance one rank per solve, so a single Expert solve worth 150 XP would
-    /// leave a Basic user stuck at Intermediate despite being well past the
-    /// Advanced threshold.
+    /// XP rank, shown on Progress. One solve can be worth more than one rank, so this
+    /// loops.
     private func checkGlobalLevelUp() {
         while currentLevel != .expert,
               let next = MathLevel(rawValue: currentLevel.rawValue + 1),
@@ -388,11 +349,7 @@ class UserProgress: ObservableObject {
         }
     }
 
-    /// A problem the user took on and did not solve.
-    ///
-    /// Counts toward the attempt total (and so drags the first-try rate down,
-    /// which is the whole point) but deliberately touches nothing else: no XP,
-    /// no solve counts, and therefore no progress toward unlocking a level.
+    /// A problem that wasn't solved. It counts as an attempt and nothing else.
     func recordFailedAttempt(subject: MathSubject = .integrals) {
         attemptedPerSubject[subject.rawValue, default: 0] += 1
         totalAttempted += 1

@@ -10,7 +10,7 @@
 //  below is our own, so nothing depends on Swift's per-launch hash seeding or
 //  on SystemRandomNumberGenerator.
 //
-//  ⚠️ Editing a template's `make` changes what its frozen seeds produce. After
+//  Editing a template's `make` changes what its frozen seeds produce. After
 //  any such edit, re-run Tools/ProblemBank to re-verify and re-freeze the bank.
 //
 

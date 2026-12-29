@@ -2,15 +2,12 @@
 //  Strictness.swift
 //  Algeblock
 //
-//  Full strictness on day one drives away the people who want to change. So
-//  everyone starts easy and it tightens a step at a time: problems pay less,
-//  there are fewer quick replies, and undoing a block takes longer. Your daily
-//  limit is never part of it. Easy means less work for the same minutes, not
-//  more minutes.
+//  Everyone starts on Easy, and it tightens a step at a time: problems pay less,
+//  there are fewer quick replies, and undoing a block takes longer. It never
+//  touches the daily limit.
 //
-//  It only moves up after ten days that you really used, so a bad week doesn't
-//  make the next one harder. You're told when it happens and can say no. The
-//  last step, Full, never comes by itself.
+//  It moves up after ten days of real use, and you can say no. Full only happens if
+//  you choose it.
 //
 
 import Foundation

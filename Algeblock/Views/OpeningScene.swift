@@ -2,9 +2,8 @@
 //  OpeningScene.swift
 //  Algeblock
 //
-//  How 2.0 opens. The app is locked, one problem unlocks it, and then the page
-//  gets colored in, stroke by stroke, until only the 2.0 is left. New people see
-//  their answer there instead, since 2.0 means nothing to them.
+//  The first launch of 2.0. Solve one problem and the page fills in around the 2.0,
+//  or around your answer if you're new.
 //
 
 import SwiftUI

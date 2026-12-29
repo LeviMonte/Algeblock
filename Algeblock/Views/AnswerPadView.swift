@@ -2,12 +2,8 @@
 //  AnswerPadView.swift
 //  Algeblock
 //
-//  You write a whole answer, then submit it.
-//
-//  ⚠️ The old keypad showed one blank per digit, put a ± key up only when the
-//  answer was negative, and told you right away whether each digit was correct.
-//  So it gave away the answer's length and sign, and a one-digit answer could be
-//  found by pressing keys. This one gives away nothing.
+//  The answer keypad. It checks the whole answer at once, so it can't give away the
+//  length, the sign or a single digit.
 //
 
 import SwiftUI

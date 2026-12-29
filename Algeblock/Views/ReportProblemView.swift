@@ -2,8 +2,7 @@
 //  ReportProblemView.swift
 //  Algeblock
 //
-//  Opens the native iOS mail composer pre-filled with problem context.
-//  The user taps Send themselves — nothing is sent on their behalf.
+//  Opens a draft email with the problem filled in. Nothing is sent until you send it.
 //
 
 import SwiftUI
@@ -36,8 +35,7 @@ struct ReportProblemView: View {
             lines += [
                 "Problem",
                 "Display:   \(p.displayPrimary)",
-                // ⚠️ No answer or technique here. This draft opens while the
-                // problem is still unsolved, and it used to print both.
+                // Leaves out the answer and method, since the problem may still be open.
                 "Reference: \(reference)",
                 "Subject:   \(p.subject.rawValue)  |  Level: \(p.level.displayName)",
                 "",
@@ -53,7 +51,7 @@ struct ReportProblemView: View {
     var body: some View {
         NavigationStack {
             Form {
-                // ── Problem context (read-only preview) ──────
+                // Problem context (read-only preview)
                 if let p = currentProblem {
                     Section("Problem") {
                         VStack(alignment: .leading, spacing: 6) {
@@ -64,7 +62,7 @@ struct ReportProblemView: View {
                     }
                 }
 
-                // ── User message ──────────────────────────────
+                // User message
                 Section {
                     ZStack(alignment: .topLeading) {
                         if userMessage.isEmpty {
@@ -83,13 +81,13 @@ struct ReportProblemView: View {
                     Text("This will open your Mail app with the details pre-filled.")
                 }
 
-                // ── Open mail ─────────────────────────────────
+                // Open mail
                 Section {
                     Button {
                         if MFMailComposeViewController.canSendMail() {
                             showComposer = true
                         } else {
-                            // ⚠️ `.urlQueryAllowed` leaves "&" alone, so a report
+                            // `.urlQueryAllowed` leaves "&" alone, so a report
                             // containing one was cut off there. Encode everything.
                             let encode = { (t: String) in t.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "" }
                             guard let url = URL(string: "mailto:\(recipient)?subject=\(encode(subject))&body=\(encode(emailBody))") else { return }

@@ -2,30 +2,11 @@
 //  RewardSettings.swift
 //  Algeblock
 //
-//  Per-subject, per-difficulty time rewards, optionally locked behind a password
-//  held by an accountability partner.
+//  How much time each subject and level pays. You can change any of them, for
+//  example to make Basic worth nothing.
 //
-//  ── What this replaces ───────────────────────────────────────────────
-//  Rewards used to be a fixed formula: MathLevel.baseTimeSeconds × the subject's
-//  timeMultiplier. That's still the default table, so behaviour is unchanged
-//  until the user edits something. Now each (subject, level) pair can be set
-//  independently, which lets someone deliberately skew the economy — e.g. basic
-//  algebra worth 0 seconds, expert integrals worth 20 minutes — so the only way
-//  to earn meaningful time is to do work that's actually hard for them.
-//
-//  ── Why the password ────────────────────────────────────────────────
-//  Skewing the table only helps if you can't un-skew it the moment it gets
-//  inconvenient. A partner sets a password, keeps it, and the table becomes
-//  read-only to the user. Same idea as the Screen Time passcode in
-//  AccountabilityView, but self-contained: this one is Algeblock's own lock over
-//  its own settings, so it works without touching iOS restrictions.
-//
-//  ⚠️ Security posture — stated plainly, and repeated in the UI:
-//  This is *friction*, not security. The password is stored as a salted SHA-256
-//  digest, so it isn't recoverable by reading it back, and there is deliberately
-//  no reset path (a reset button would be the bypass). But anyone who can delete
-//  and reinstall the app gets a clean slate. Blocking that is what step 3 of
-//  AccountabilityView is for. Do not represent this as tamper-proof.
+//  A friend can lock the table with a password. That's friction, not security: only
+//  a salted hash is stored and there's no reset, but reinstalling the app clears it.
 //
 
 import Foundation
@@ -45,8 +26,7 @@ final class RewardSettings: ObservableObject {
         static let raises       = "mg_rewardRaises"
     }
 
-    /// Allowed range per (subject, level), in seconds. Zero is meaningful — it's
-    /// how you declare a difficulty worthless — so the floor is 0, not 30.
+    /// Allowed range in seconds. Zero is allowed, and means it pays nothing.
     static let minSeconds = 0
     static let maxSeconds = 60 * 60
 
@@ -69,9 +49,7 @@ final class RewardSettings: ObservableObject {
         didSet { UserDefaults.standard.set(partnerHint, forKey: Keys.partnerHint) }
     }
 
-    /// Unlocked for the current session after a correct password entry. Never
-    /// persisted — closing the app re-locks, so a single unlock can't be left
-    /// open indefinitely.
+    /// True after a correct password. Not saved, so closing the app locks it again.
     @Published private(set) var isUnlockedThisSession: Bool = false
 
     // MARK: - Init
@@ -115,11 +93,8 @@ final class RewardSettings: ObservableObject {
 
     // MARK: - Editing
 
-    /// Lowers a reward now, or schedules a raise for tomorrow.
-    ///
-    /// ⚠️ Raises used to apply at once, so "Basic is worth an hour" was one
-    /// stepper away whenever the limits got inconvenient.
-    /// Refuses while locked, so no screen can write through the lock.
+    /// Lowers a reward now, or schedules a raise for tomorrow. Does nothing while
+    /// the table is locked.
     func setSeconds(_ seconds: Int, for subject: MathSubject, level: MathLevel) {
         guard canEdit else { return }
         let key = Self.key(subject, level)
@@ -175,10 +150,7 @@ final class RewardSettings: ObservableObject {
 
     // MARK: - Password
 
-    /// Sets the partner password and locks the table.
-    ///
-    /// Requires the *existing* password when one is already set, so a locked
-    /// config can't be silently re-locked with a password the user picks himself.
+    /// Sets the partner password and locks the table. Changing it needs the old one.
     @discardableResult
     func setPassword(_ new: String, currentPassword current: String? = nil) -> Bool {
         if isLocked {
@@ -207,9 +179,7 @@ final class RewardSettings: ObservableObject {
         isUnlockedThisSession = false
     }
 
-    /// Removes the lock entirely. Needs the current password — there is
-    /// intentionally no way around this, because a "forgot password" escape would
-    /// make the whole feature decorative.
+    /// Removes the lock. Needs the current password, and there's no way around that.
     @discardableResult
     func removePassword(currentPassword current: String) -> Bool {
         guard verify(current) else { return false }

@@ -2,19 +2,11 @@
 //  StudySession.swift
 //  Algeblock
 //
-//  For the work you don't want to do. A round of work, then a real break, then
-//  again. While you work, every app you block is locked, and there's no way to
-//  earn or borrow time. On the break they're all open, free.
+//  Rounds of work with breaks in between. While you work, everything you block is
+//  locked and you can't earn time. On breaks it's all open, up to 30 minutes a day.
 //
-//  Two things are on purpose:
-//  • Work ends by telling you to stop, and the break starts when you say so. If
-//    you wander off, everything stays locked.
-//  • The next round starts by itself. Starting is the hard part, so you only have
-//    to do it once.
-//
-//  Breaks are the only free scrolling in the app, so there are limits: one has to
-//  be earned with a full round, and they add up to 30 minutes a day. After that
-//  you still get breaks, just without the apps.
+//  A break starts when you tap, so if you walk off, things stay locked. The next
+//  round starts by itself.
 //
 
 import Foundation

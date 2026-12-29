@@ -2,13 +2,10 @@
 //  AlgeblockTests.swift
 //  AlgeblockTests
 //
-//  Focused on the pure logic that decides how much time a user gets and whether
-//  a block can be removed — the places where a silent mistake either hands out
-//  unlimited screen time or makes the app stop enforcing anything.
+//  Tests for how much time you get, when things lock, and the math.
 //
-//  ScreenTimeManager itself needs a real device and a granted FamilyControls
-//  entitlement, so its decisions live in LockRules and ScreenDiet, which are
-//  tested here. Its DeviceActivity plumbing still needs checking on a phone.
+//  ScreenTimeManager needs a real phone, so its decisions live in LockRules and
+//  ScreenDiet and are tested there. Check the DeviceActivity side by hand.
 //
 
 import Testing
@@ -17,9 +14,7 @@ import Foundation
 
 // MARK: - Reward table
 
-/// ⚠️ `.serialized` is required, not stylistic. Swift Testing runs tests in
-/// parallel by default, and every test here mutates the same UserDefaults keys —
-/// running them concurrently would flake unpredictably.
+/// Serialized because these tests share the same UserDefaults keys.
 @Suite(.serialized) @MainActor
 struct RewardSettingsTests {
 
@@ -190,8 +185,7 @@ struct StreakManagerTests {
         let s = freshStreaks()
         s.consecutiveFirstTry = 7
 
-        // The shield flow relaunches the app constantly, so a fresh instance must
-        // see the same streak — this is what the in-memory-only version broke.
+        // A fresh instance has to see the same streak.
         let reloaded = StreakManager()
         #expect(reloaded.consecutiveFirstTry == 7)
     }
@@ -206,11 +200,8 @@ struct StreakManagerTests {
 
 // MARK: - Level unlocking
 
-/// The rule these cover: a difficulty opens on solves at the difficulty *below
-/// it, in the same subject* — not on that subject's total solve count. Under the
-/// old rule ~30 Basic integrals unlocked Expert, so you could reach the top
-/// without ever finishing a hard problem.
-/// These all use the real saved progress, so they have to take turns.
+/// A level opens on solves at the level below it, in the same subject.
+/// Serialized because these use the real saved progress.
 @Suite(.serialized) struct SharedDefaultsTests {}
 
 extension SharedDefaultsTests {
@@ -300,8 +291,7 @@ struct UserProgressUnlockTests {
         let p = freshProgress()
         solve(p, 5, .basic, .integrals)
         #expect(p.isUnlocked(.intermediate, for: .integrals))
-        // The old bug in one assertion: piling on Basic solves must never
-        // reach past the next rung.
+        // Basic solves can only open the next level.
         solve(p, 100, .basic, .integrals)
         #expect(!p.isUnlocked(.advanced, for: .integrals))
         #expect(!p.isUnlocked(.expert, for: .integrals))
@@ -341,9 +331,7 @@ struct UserProgressUnlockTests {
 
     @Test func xpRankCanSkipMultipleTiersInOneSolve() {
         let p = freshProgress()
-        // Expert first-try = 100 * 1.5 = 150 XP, past both the 50 and 120 gates.
-        // The old else-if chain advanced at most one rank per solve, stranding
-        // the user at Intermediate.
+        // Expert first try is 150 XP, which passes both the 50 and 120 marks.
         p.recordSolve(level: .expert, subject: .integrals, firstTry: true)
         #expect(p.xp == 150)
         #expect(p.currentLevel == .advanced)
@@ -394,8 +382,7 @@ struct UserProgressUnlockTests {
 
 // MARK: - Locking
 
-/// "I open Algeblock and everything else locks." Each test is one of the ways
-/// that used to happen.
+/// Opening Algeblock must never lock a session that still has time.
 @MainActor
 struct LockRulesTests {
     private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -1222,8 +1209,7 @@ struct MathNotationTests {
     }
 
     @Test func aLimitRunningIntoTheIntegrandGetsSeparated() {
-        // "∫₀^πsin(x)dx" — no space in the source. A thin space is inserted so
-        // the bound doesn't read as part of the function name.
+        // There's no space in the source, so a thin one is added after the limit.
         let out = render("∫₀^πsin(x)dx")
         #expect(out.hasPrefix("∫_{0}^{π}"))
         #expect(out.contains("sin(x)dx"))

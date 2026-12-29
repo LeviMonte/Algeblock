@@ -2,32 +2,12 @@
 //  MathText.swift
 //  Algeblock
 //
-//  One renderer for every piece of math the app displays.
+//  Draws math with real superscripts and subscripts.
 //
-//  ── Why this exists ──────────────────────────────────────────────────
-//  The problem bank and the Learn topics were written by hand over a long
-//  period, and they use three different conventions for the same thing:
-//
-//      ∫₀²  3x² dx        ← Unicode sub/superscript glyphs
-//      ∫₀^(π/2) sin(x) dx ← Unicode subscript + a raw caret
-//      ∫_{−1}^1 x dx      ← LaTeX-ish braces
-//
-//  Rendering those with a plain `Text` produced two visible defects:
-//
-//  1. **Clipped descenders.** ₀ ₁ ₂ … are not present in the serif system
-//     face, so each one silently fell back to a different font whose metrics
-//     don't match the line box. The bottom of the glyph was sheared off —
-//     "the bottom of 0 is cut off" on every worked example.
-//
-//  2. **Raw markup on screen.** Anything the author couldn't spell with
-//     Unicode (there is no superscript π, and no superscript "ln(3)") was
-//     left as a caret, so the Learn tab literally printed
-//     "∫₀^πsin(x)dx" instead of an integral from 0 to π.
-//
-//  `MathText` fixes both at the source: it parses *all three* conventions
-//  into a single run list, then draws super/subscripts as real offset text
-//  runs in the same font family. Nothing depends on a glyph existing, so
-//  nothing falls back, and nothing gets clipped.
+//  It reads three ways of writing the same thing: Unicode (∫₀²), a caret
+//  (∫₀^(π/2)) and braces (∫_{−1}^1). The system serif has no subscript digits,
+//  and Unicode has no superscript π, so everything is drawn as smaller, shifted
+//  text in the same font.
 //
 
 import SwiftUI
@@ -43,7 +23,7 @@ enum MathNotation {
         case sub(String)
     }
 
-    // ── Glyph tables ────────────────────────────────────────────────
+    // Glyph tables
 
     private static let superscriptMap: [Character: Character] = [
         "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4",
@@ -65,18 +45,16 @@ enum MathNotation {
         "ₛ": "s", "ₜ": "t", "ᵤ": "u", "ᵥ": "v", "ₓ": "x"
     ]
 
-    /// Characters that may appear in a bare (unbracketed) exponent or index —
-    /// i.e. everything up to the first thing that clearly ends it.
+    /// Characters allowed in an exponent or index without brackets.
     private static func isBareArgumentCharacter(_ c: Character) -> Bool {
-        // ⚠️ "²".isNumber is true, so "f_xy²" used to swallow the ² into the index.
+        // "²".isNumber is true, so "f_xy²" used to swallow the ² into the index.
         guard superscriptMap[c] == nil, subscriptMap[c] == nil else { return false }
         return c.isLetter || c.isNumber || c == "." || c == "−" || c == "-" || c == "+"
             || c == "√" || c == "∛" || c == "∞"
     }
 
-    /// Function names that may legitimately appear *inside* an exponent or
-    /// index and carry their own parenthesised argument — `∫₀^ln(3)`.
-    /// Longest first: the suffix test below relies on it.
+    /// Functions that can appear in an exponent with their own argument, like
+    /// `∫₀^ln(3)`. Longest first, because the suffix test needs it.
     private static let functionNames = [
         "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh",
         "sqrt", "log", "exp", "abs", "ln", "lg",
@@ -92,14 +70,8 @@ enum MathNotation {
         body.hasSuffix("√") || body.hasSuffix("∛") || functionNames.contains(body)
     }
 
-    /// The trailing function name a greedy letter run accidentally swallowed.
-    ///
-    /// ⚠️ This is the fix for the exact string the Learn tab was mangling.
-    /// `∫₀^πsin(x)dx` has no space after the upper limit, so a greedy read took
-    /// `πsin(x)` as the limit and printed `dx` on its own — the whole integrand
-    /// vanished into the exponent. `π` is the limit; `sin(x)` starts the
-    /// integrand, and that boundary is only visible by recognising the function
-    /// name at the end of the run.
+    /// The function name at the end of a run of letters. In `∫₀^πsin(x)dx` the limit
+    /// is π and `sin(x)` starts the integrand.
     private static func trailingFunctionName(in body: String) -> String? {
         for name in functionNames where body.count > name.count && body.hasSuffix(name) {
             return name
@@ -107,15 +79,14 @@ enum MathNotation {
         return nil
     }
 
-    /// True when the expression contains anything this renderer will restyle.
-    /// Used to skip the parse for plain prose (most SAT / word problems).
+    /// True if there's anything to restyle. Plain sentences skip the parser.
     static func containsMathMarkup(_ s: String) -> Bool {
         s.contains(where: { superscriptMap[$0] != nil || subscriptMap[$0] != nil })
             || s.contains("^")
             || s.contains("_")
     }
 
-    // ── Parser ──────────────────────────────────────────────────────
+    // Parser
 
     /// Splits `input` into normal / superscript / subscript runs.
     ///
@@ -203,8 +174,7 @@ enum MathNotation {
                     }
                     if depth == 0 { body += call; j = k }
                 } else if let name = trailingFunctionName(in: body) {
-                    // The run ran past the end of the limit and into the
-                    // integrand — hand the function name back.
+                    // This is past the limit and into the integrand. Give the function back.
                     body.removeLast(name.count)
                     j -= name.count
                 }
@@ -287,14 +257,9 @@ enum MathNotation {
     /// Operators whose limits are written as scripts hanging off the symbol.
     private static let limitOperators: Set<Character> = ["∫", "∑", "∏", "∮"]
 
-    /// Inserts a thin space where an operator's *limits* butt straight up
-    /// against the integrand — "∫₀^πsin(x)dx" reads as "∫₀^π sin(x) dx".
-    ///
-    /// ⚠️ Deliberately narrow. An earlier version spaced after *any* script run,
-    /// which broke ordinary tight-set notation: "sin³θ" became "sin³ θ" and
-    /// "6x²y" became "6x² y". Only a script attached to ∫ / ∑ / ∏ is a limit;
-    /// everywhere else the script belongs to the symbol on its left and the next
-    /// character follows immediately.
+    /// Adds a thin space after an operator's limits, so "∫₀^πsin(x)dx" reads as
+    /// "∫₀^π sin(x) dx". Only for ∫, ∑ and ∏: in "sin³θ" the script belongs to the
+    /// symbol before it.
     private static func spaced(_ runs: [Run]) -> [Run] {
         guard runs.count > 1 else { return runs }
 
@@ -329,11 +294,7 @@ enum MathNotation {
 
 // MARK: - MathText
 
-/// Draws a math expression with real super/subscripts.
-///
-/// Use this instead of `Text` anywhere the string can contain integral
-/// limits, exponents or indices — problem cards, worked steps, formulas,
-/// hints, answers.
+/// Use this instead of `Text` for anything with limits, exponents or indices.
 struct MathText: View {
     let expression: String
     var size: CGFloat = 17
@@ -360,8 +321,7 @@ struct MathText: View {
         self.alignment  = alignment
     }
 
-    /// Follows the reader's text size setting. It used to ignore it, so the one
-    /// thing you most need to read was the one thing that wouldn't get bigger.
+    /// Follows the reader's text size setting.
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
     var body: some View {

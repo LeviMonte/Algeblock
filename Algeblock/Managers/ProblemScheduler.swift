@@ -2,17 +2,14 @@
 //  ProblemScheduler.swift
 //  Algeblock
 //
-//  Decides which problem comes next. Two promises:
+//  Decides which problem comes next.
 //
-//  1. **You never see the same problem twice.** Each kind of problem keeps a
-//     cursor into its verified seed list, walked in an order that is shuffled
-//     differently on every install. A cursor only moves forward, and it is saved
-//     the moment a problem is handed out. "Reset All Progress" leaves it alone.
+//  You never see the same one twice. Each kind keeps its place in a shuffled list
+//  of checked seeds, and the place is saved as soon as a problem is handed out.
+//  Resetting progress doesn't rewind it.
 //
-//  2. **What you miss comes back, as a new problem.** Kinds are spaced the way
-//     flashcards are: miss one and a fresh version returns a few problems later;
-//     keep getting it right and it returns less and less often. That is what
-//     turns "I've memorized the answers" into "I can do this kind of problem".
+//  Kinds you miss come back a few problems later with new numbers, and less often
+//  once you get them right, like flashcards.
 //
 
 import Foundation

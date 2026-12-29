@@ -2,11 +2,8 @@
 //  StreakManager.swift
 //  Algeblock
 //
-//  Counts problems solved first try in a row, without a nudge. For pride only.
-//
-//  Streaks used to multiply screen time by up to 2.5, and Double or Nothing let
-//  you gamble for more. Both paid people who got good at the app in the thing
-//  they came here to use less of, so 1.5 removed them.
+//  Counts problems solved first try in a row, without a hint. Streaks don't pay
+//  extra time.
 //
 
 import Foundation

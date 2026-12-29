@@ -2,19 +2,12 @@
 //  DeviceActivityMonitorExtension.swift
 //  DeviceActivityMonitorExtension
 //
-//  Re-locks apps when earned time runs out, even while Algeblock is suspended.
-//  This is the only reliable way: the app's own countdown stops running the
-//  moment you leave it.
+//  Locks the apps when time runs out, even if Algeblock isn't running.
 //
-//  ⚠️ iOS calls into this extension more often than "time's up". Stopping a
-//  monitor, which happens every time a session is extended, can deliver
-//  intervalDidEnd. A usage limit is sometimes reported the instant it is set.
-//  Locking on every call is what made "I opened Algeblock and everything locked"
-//  happen. So nothing here locks until the saved session agrees it's over.
+//  iOS also calls this when a monitor is stopped, and sometimes right after a limit
+//  is set. So check the saved session before locking.
 //
-//  REQUIRES in Xcode (this extension target):
-//    Linked Frameworks: DeviceActivity, ManagedSettings, FamilyControls
-//    Signing & Capabilities → App Groups → group.com.monte.integate
+//  The target needs the App Groups capability.
 //
 
 import DeviceActivity
@@ -83,8 +76,7 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
         // You can't use an app for ten minutes in the two since the limit was set.
         let elapsed = Date().timeIntervalSince(s.armedAt)
         guard elapsed >= Double(s.budgetSeconds) * 0.8 - 30 else {
-            // A bogus early report also uses up the only one we'd get, so fall back
-            // to locking by the clock, at the soonest honest moment.
+            // iOS only reports once, so after an early report, lock by the clock instead.
             fallBackToClock(at: s.armedAt.addingTimeInterval(Double(s.budgetSeconds)), from: s)
             return
         }
