@@ -1,4 +1,4 @@
-<img src="Algeblock/Assets.xcassets/AppIcon.appiconset/MathLogo.png" width="96" alt="Algeblock icon">
+<img src="Algeblock/Assets.xcassets/AppIcon.appiconset/MathLogo%201.png" width="96" alt="Algeblock icon">
 
 # Algeblock
 
@@ -15,7 +15,7 @@ You choose what to block. When you open one of those apps, you get a problem ins
 
 You set a daily limit and a goal, and the limit moves toward the goal a little each week. Single apps can have their own limits. The first couple of weeks are easy on purpose: problems pay more and mistakes are quick to undo. After that it gets stricter in small steps, and you can turn a step down.
 
-Some days you need your phone, so there are a few ways around the lock:
+For days when a plain lock doesn't fit:
 
 - **Quick reply** opens your apps for two minutes to answer someone.
 - **Study** locks everything while you work and opens it all on breaks.
